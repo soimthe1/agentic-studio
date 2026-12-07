@@ -25,6 +25,7 @@ services:
       - ./data/files:/data/files        # people's files (agent outputs); the app reads the same folder
       - ./data/contracts:/data/contracts  # systems learned + approved in Agent Studio (the app writes, tools read)
       - ./data/toolkit:/data/toolkit      # libraries people brought (air-gapped): wheels/ in, site/ installed
+      - ${STUDIO_PLACES_DIR:-./data/places}:/data/places   # shared folders agents may use (each sub-folder is one)
     ports: ["127.0.0.1:7860:7860"]
 
 volumes:

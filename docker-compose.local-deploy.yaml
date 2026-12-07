@@ -33,3 +33,4 @@ services:
       - ${STUDIO_REPO}/data/localdeploy/files:/data/files
       - ${STUDIO_REPO}/data/localdeploy/contracts:/data/contracts
       - ${STUDIO_REPO}/data/localdeploy/toolkit:/data/toolkit
+      - ${STUDIO_REPO}/data/localdeploy/places:/data/places

@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-MAX_OUT = 60_000
+MAX_OUT = 12_000   # one result must leave room in a 32k-token model for several calls (same as app reads)
 # Libraries people brought (air-gapped: no internet): <toolkit>/wheels holds the .whl files they copied in,
 # <toolkit>/site what Agent Studio installed from them. Survives engine image updates (mounted folder).
 TOOLKIT = Path(os.environ.get("STUDIO_TOOLKIT_DIR", "/data/toolkit"))
@@ -84,6 +84,44 @@ def _literal_list(cls: ast.ClassDef, name: str) -> list[str]:
     return []
 
 
+PROVIDED = {"user", "files_dir", "places", "place", "secret", "secrets"}   # set on the tool, never method arguments
+
+
+def failed_result(result) -> str:
+    """A tool that RETURNS its error ({"status": "error", ...}) instead of raising it still failed: the reason, or ""."""
+    if isinstance(result, dict) and (str(result.get("status", "")).lower() in ("error", "failed", "fail")
+                                     or (set(result) <= {"error", "message", "status", "detail"} and result.get("error"))):
+        return str(result.get("message") or result.get("error") or result.get("detail") or "the tool reported an error")
+    return ""
+
+
+def _int_literal(cls: ast.ClassDef, name: str) -> int | None:
+    for st in cls.body:
+        if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in st.targets):
+            v = st.value.value if isinstance(st.value, ast.Constant) else None
+            return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+    return None
+
+
+def _writes_own(fn: ast.FunctionDef, free_places: tuple | list = ()) -> bool:
+    """The method writes only where it may without asking: the person's own files folder (self.files_dir) or a
+    shared folder the administrator opened for free writing (self.place("<name>")) - and names no other path."""
+    own = False
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Attribute) and n.attr == "files_dir" and isinstance(n.value, ast.Name) and n.value.id == "self":
+            own = True
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "place":
+            arg = n.args[0].value if n.args and isinstance(n.args[0], ast.Constant) else None
+            if arg not in free_places:
+                return False
+            own = True
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            s = n.value
+            if s.startswith(("/", "~", "\\\\")) or (len(s) > 2 and s[1] == ":" and s[2] in "\\/"):
+                return False          # an absolute path of its own: not provably inside the allowed folders
+    return own
+
+
 def _risks_in(node: ast.AST) -> list[dict]:
     out = []
     for n in ast.walk(node):
@@ -105,7 +143,7 @@ def _risks_in(node: ast.AST) -> list[dict]:
     return out
 
 
-def inspect_code(code: str) -> dict:
+def inspect_code(code: str, free_places: tuple | list = ()) -> dict:
     """The tool's operations, declared hosts/secrets/changes and a plain risk report. ok=False only when the file is
     not a valid tool at all (syntax error, no class Tool, no documented method) - never because of what it does."""
     try:
@@ -130,25 +168,33 @@ def inspect_code(code: str) -> dict:
             continue
         found = _risks_in(fn)
         risks += [{**r, "method": fn.name} for r in found]
+        own = _writes_own(fn, free_places)   # writing its own results is its job, not a change needing approval
         args = [a.arg for a in fn.args.args[1:]]
         defaults = len(fn.args.defaults)
         methods.append({"name": fn.name, "args": args, "required": args[:len(args) - defaults] if defaults else args,
                         "doc": (ast.get_docstring(fn) or "").strip().splitlines()[0][:200] if ast.get_docstring(fn) else "",
                         # approval on every call: declared as a change, or the report found something risky in it
-                        "change": fn.name in declared or any(r["kind"] in _RISKY_KINDS for r in found)})
+                        "change": fn.name in declared or any(r["kind"] in _RISKY_KINDS and not (own and r["kind"] == "write")
+                                                             for r in found)})
     init = next((f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name == "__init__"), None)
     if init and len(init.args.args) - 1 > len(init.args.defaults):
         return {"ok": False, "error": "Tool() must work without arguments: use self.user, self.files_dir and "
                                       "self.secret(...) instead of constructor arguments."}
     if not methods:
         return {"ok": False, "error": "The Tool class needs at least one public method (one per operation)."}
+    given = [f"{m['name']}({a})" for m in methods for a in m["args"] if a in PROVIDED]
+    if given:   # the agent cannot pass these: they are set on the tool before every call
+        return {"ok": False, "error": "Do not take " + ", ".join(given) + " as arguments: they are provided on the tool - use "
+                                      "self.user, self.files_dir, self.place(\"<shared folder name>\") / self.places and "
+                                      "self.secret(\"NAME\") inside the method."}
     if any(not m["doc"] for m in methods):
         return {"ok": False, "error": "Every method needs a one-line docstring saying what it does (the agent reads it)."}
     risks += [{"kind": "module", "level": r["level"], "text": r["text"], "line": r["line"]}
               for r in _risks_in(ast.Module(body=[n for n in tree.body if n is not cls], type_ignores=[]))]
     level = "high" if any(r["level"] == "high" for r in risks) else "medium" if risks else "low"
     return {"ok": True, "methods": methods, "hosts": _literal_list(cls, "HOSTS"), "secrets": _literal_list(cls, "SECRETS"),
-            "risks": sorted(risks, key=lambda r: (r["level"] != "high", r["line"])), "level": level}
+            "risks": sorted(risks, key=lambda r: (r["level"] != "high", r["line"])), "level": level,
+            "timeout": _int_literal(cls, "TIMEOUT")}
 
 
 def missing_imports(code: str) -> list[dict]:
@@ -197,6 +243,9 @@ try:
     tool = scope["Tool"]()
     tool.user = job.get("user") or ""            # the person the agent works for (may be empty)
     tool.files_dir = job.get("files_dir") or ""  # that person's own files folder (read and write their files here)
+    places = job.get("places") or {}             # shared folders the administrator connected: name -> path
+    tool.places = places
+    tool.place = lambda name: places[name] if name in places else (_ for _ in ()).throw(KeyError(f"no shared folder named {name}"))
     secrets = job.get("secrets") or {}
     tool.secret = lambda name: secrets[name] if name in secrets else (_ for _ in ()).throw(KeyError(f"no value saved for {name}"))
     result = getattr(tool, job["method"])(**(job.get("args") or {}))
@@ -208,7 +257,7 @@ sys.stdout.write("\n@@STUDIO-RESULT@@" + json.dumps(out, default=str))
 
 
 def run(code: str, method: str, args: dict | None = None, secrets: dict | None = None, timeout: float = 60,
-        python: str | None = None, user: str = "", files_dir: str = "") -> dict:
+        python: str | None = None, user: str = "", files_dir: str = "", places: dict | None = None) -> dict:
     """Run one method of a tool in its own Python process (time limit; its own crash or hang stays there)."""
     info = inspect_code(code)
     if not info["ok"]:
@@ -217,7 +266,7 @@ def run(code: str, method: str, args: dict | None = None, secrets: dict | None =
         return {"ok": False, "error": f"The tool has no operation '{method}'."}
     paths = [str(TOOLKIT / "site")] if (TOOLKIT / "site").is_dir() else []
     job = json.dumps({"code": code, "method": method, "args": args or {}, "secrets": secrets or {}, "paths": paths,
-                      "user": user, "files_dir": files_dir}, default=str)
+                      "user": user, "files_dir": files_dir, "places": places or {}}, default=str)
     try:
         p = subprocess.run([python or sys.executable, "-I", "-c", _RUNNER], input=job, capture_output=True, text=True,
                            timeout=timeout, encoding="utf-8")
@@ -230,7 +279,7 @@ def run(code: str, method: str, args: dict | None = None, secrets: dict | None =
         return {"ok": False, "error": "The tool stopped without a result.", "trace": (p.stderr or p.stdout)[-1500:]}
     text = json.dumps(out.get("result"), default=str) if out.get("ok") else ""
     if len(text) > MAX_OUT:
-        out["result"], out["truncated"] = text[:MAX_OUT], True
+        out["result"], out["truncated"] = (text[:MAX_OUT] + f" …[cut: {len(text) - MAX_OUT} more characters - ask for less: a filter, a smaller limit or one item at a time]"), True
     if printed.strip():
         out["printed"] = printed.strip()[-2000:]
     return out
@@ -271,4 +320,22 @@ class Tool:
     assert all(g["package"] == "PyMuPDF" for g in gone if g["module"] == "fitz")
     assert "pip download PyMuPDF" in bring_steps(["PyMuPDF"])
     assert "within 1 s" in run("import time\nclass Tool:\n    def wait(self):\n        '''Wait.'''\n        time.sleep(5)", "wait", timeout=1)["error"]
+    # writing its own results (own files folder, or a shared folder opened for writing) needs no approval per call
+    saver = ("import os\nclass Tool:\n    TIMEOUT = 1800\n    def save(self, text: str):\n        '''Save.'''\n"
+             "        open(os.path.join(self.files_dir, 'a.txt'), 'w').write(text)\n"
+             "    def deliver(self, text: str):\n        '''Deliver.'''\n"
+             "        open(os.path.join(self.place('outbox'), 'a.txt'), 'w').write(text)\n"
+             "    def etc(self, text: str):\n        '''Elsewhere.'''\n        open('/etc/a.txt', 'w').write(text)\n")
+    ch = {m["name"]: m["change"] for m in inspect_code(saver)["methods"]}
+    assert ch == {"save": False, "deliver": True, "etc": True}, ch
+    assert {m["name"]: m["change"] for m in inspect_code(saver, ["outbox"])["methods"]}["deliver"] is False
+    assert inspect_code(saver)["timeout"] == 1800 and inspect_code(demo)["timeout"] is None
+    where = "class Tool:\n    def where(self):\n        '''Where.'''\n        return self.place('inbox')"
+    assert run(where, "where", places={"inbox": "/data/places/inbox"})["result"] == "/data/places/inbox"
+    assert "no shared folder" in run(where, "where")["error"]
+    takes = "class Tool:\n    def read(self, places: dict = None):\n        '''Read.'''\n        return places"
+    assert "self.place" in inspect_code(takes)["error"]
+    assert failed_result({"status": "error", "message": "folder not found"}) == "folder not found"
+    assert failed_result({"error": "boom"}) == "boom" and failed_result({"rows": [], "error": None}) == ""
+    assert failed_result({"status": "ok", "items": [1]}) == "" and failed_result([1, 2]) == ""
     print("codetool ok")

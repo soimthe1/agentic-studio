@@ -56,3 +56,18 @@ def test_engine_copy_is_identical():
     a = (ROOT / "backend" / "agent_studio" / "codetool.py").read_text(encoding="utf-8")
     b = (ROOT / "tools" / "studio_tools" / "studio_tools" / "core" / "codetool.py").read_text(encoding="utf-8")
     assert a == b, "tools/studio_tools/studio_tools/core/codetool.py must be an exact copy of backend/agent_studio/codetool.py"
+
+
+def test_shipped_tools_config_loads_in_the_engine():
+    # every section tools.yaml ships must be known to the engine side, or every tool fails at run time
+    sys.path.insert(0, str(ROOT / "tools" / "studio_tools"))
+    from studio_tools.core.config import load_config, places
+    cfg = load_config(ROOT / "config" / "tools.yaml")
+    assert "places" in cfg and "code_tools" in cfg
+    assert isinstance(places(cfg), dict)
+
+
+def test_writer_instructions_fill_without_errors():
+    # a stray { } in the instructions breaks every tool request with a server error
+    text = codetools.WRITE.format(env="e", existing="x", places="p", internet="i", max_timeout=60)
+    assert '{"status": "error"}' in text and "{env}" not in text

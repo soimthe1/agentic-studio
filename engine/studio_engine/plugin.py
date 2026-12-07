@@ -86,11 +86,13 @@ async def code_test(body: dict, x_studio_engine_secret: str = Header("", alias="
 
     from fastapi.concurrency import run_in_threadpool
     from studio_tools.core import codetool, files
+    from studio_tools.core.config import places
 
     own = str(files.user_dir(body["owner"])) if body.get("owner") else ""   # the tester's own files folder
     return await run_in_threadpool(lambda: codetool.run(
         str(body.get("code") or ""), str(body.get("method") or ""), body.get("args") or {}, body.get("secrets") or {},
-        float(body.get("timeout") or 60), _sys.executable, str(body.get("user") or ""), own))
+        min(float(body.get("timeout") or 60), 3600), _sys.executable, str(body.get("user") or ""), own,
+        {n: p["path"] for n, p in places().items()}))
 
 
 @router.post("/studio-engine/models")
@@ -117,6 +119,37 @@ async def models_changed(x_studio_engine_secret: str = Header("", alias="X-Studi
     return {"ok": True, "set": sorted(env)}
 
 
+class RememberIn(BaseModel):
+    flow_id: str = Field(min_length=1, max_length=64)
+    session_id: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/studio-engine/remember")
+async def remember(body: RememberIn, x_studio_engine_secret: str = Header("", alias="X-Studio-Engine-Secret")):
+    """Save what a person said to a scheduled agent into its conversation. A scheduled agent starts from its task
+    step, not a chat box, so the engine stores only its answers; with 'remember our chats' on, the next run must see
+    the person's words too. Saved before the run starts, as a chat box does, so the history reads in order."""
+    secret = os.environ.get("STUDIO_ENGINE_SECRET", "")
+    if len(secret) < 32 or not hmac.compare_digest(secret.encode(), x_studio_engine_secret.encode()):
+        raise HTTPException(401, "Not allowed")
+    from uuid import UUID
+
+    from langflow.memory import astore_message
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.deps import session_scope
+    from lfx.schema.message import Message
+
+    async with session_scope() as db:
+        flow = await db.get(Flow, UUID(body.flow_id))
+    if not flow:
+        raise HTTPException(404, "No such agent")
+    # The agent reads only history stamped with its owner, as chat-box messages are.
+    msg = Message(text=body.text, sender="User", sender_name="User", session_id=body.session_id)
+    await astore_message(msg, flow_id=body.flow_id, user_id=flow.user_id)
+    return {"ok": True}
+
+
 @router.get("/studio-engine/python")
 async def engine_python(x_studio_engine_secret: str = Header("", alias="X-Studio-Engine-Secret")):
     """What a tool written by AI can use here: Python version, installed packages, command-line programs."""
@@ -137,12 +170,15 @@ async def engine_python(x_studio_engine_secret: str = Header("", alias="X-Studio
             pass
     programs = [p for p in ("pwsh", "powershell", "curl", "ssh", "smbclient", "ldapsearch") if shutil.which(p)]
     from studio_tools.core.codetool import TOOLKIT
+    from studio_tools.core.config import places
 
     added = sorted({d.metadata["Name"] + " " + d.version for d in md.distributions(path=[str(TOOLKIT / "site")])}) \
         if (TOOLKIT / "site").is_dir() else []
     wheels = sorted(p.name for p in (TOOLKIT / "wheels").glob("*") if p.is_file()) if (TOOLKIT / "wheels").is_dir() else []
     return {"python": platform.python_version(), "os": platform.system(), "packages": have, "programs": programs,
-            "added": added, "wheels": wheels, "toolkit": str(TOOLKIT)}
+            "added": added, "wheels": wheels, "toolkit": str(TOOLKIT),
+            "places": {n: {**p, "files": sorted(x.name for x in __import__("pathlib").Path(p["path"]).iterdir())[:20]}
+                       for n, p in places().items()}}
 
 
 @router.post("/studio-engine/check-imports")
@@ -178,6 +214,13 @@ async def toolkit_install(body: dict, x_studio_engine_secret: str = Header("", a
     if not names:
         return {"ok": False, "output": f"No library files found in {wheels}. Copy the .whl files there first."}
     (TOOLKIT / "site").mkdir(parents=True, exist_ok=True)
+    if body.get("download"):   # internet allowed here: fetch the named libraries as wheels first (a wheel runs no code when installed)
+        wheels.mkdir(parents=True, exist_ok=True)
+        dl = [_sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--dest", str(wheels),
+              "--disable-pip-version-check", *names]
+        d = await run_in_threadpool(lambda: subprocess.run(dl, capture_output=True, text=True, timeout=600))
+        if d.returncode != 0:
+            return {"ok": False, "output": ("Download failed: " + d.stdout + d.stderr)[-4000:]}
     cmd = [_sys.executable, "-m", "pip", "install", "--no-index", "--find-links", str(wheels), "--target",
            str(TOOLKIT / "site"), "--upgrade", "--disable-pip-version-check", *names]
     p = await run_in_threadpool(lambda: subprocess.run(cmd, capture_output=True, text=True, timeout=600))
@@ -571,8 +614,8 @@ def _no_thinking_on_vllm() -> None:
 
 
 def _allow_approved_mcp_servers() -> None:
-    """SSRF protection stays on, but the hosts of MCP servers an administrator connected (approved contract files
-    mcp_*.yaml in contracts_dir) are added to its allow-list - in an air-gapped network every MCP server is
+    """SSRF protection stays on, but the configured model servers and the hosts of MCP servers an administrator
+    connected (approved contract files mcp_*.yaml in contracts_dir) are added to its allow-list - in an air-gapped network every MCP server is
     internal. Nothing else is allowed. Re-read when the folder changes, so connecting needs no restart."""
     import time
     from pathlib import Path
@@ -603,8 +646,15 @@ def _allow_approved_mcp_servers() -> None:
         seen.update(at=time.monotonic(), hosts=hosts)
         return hosts
 
+    import os
+
+    # the model servers the administrator configured (config ai: -> OLLAMA_BASE_URL / VLLM_API_BASE): in a client's
+    # network they are private addresses (10.x, 192.168.x, a container name), which SSRF protection would block
+    models = [urlparse(os.environ.get(k, "")).hostname for k in ("OLLAMA_BASE_URL", "VLLM_API_BASE")]
+    models = [h for h in models if h]
+
     def allowed() -> list[str]:
-        return list(dict.fromkeys([*original(), *approved()]))
+        return list(dict.fromkeys([*original(), *models, *approved()]))
 
     allowed._studio = True
     ssrf.get_allowed_hosts = allowed

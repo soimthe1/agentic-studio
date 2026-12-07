@@ -58,4 +58,9 @@ def has(name: str) -> bool:
 
 
 def drop(name: str) -> None:
-    _path(name).unlink(missing_ok=True)
+    """Forget a system's sign-in and every person's own sign-in to it (a tool connected again later under the same
+    name must not quietly act with old accounts)."""
+    path = _path(name)
+    path.unlink(missing_ok=True)
+    for own in path.parent.glob(name + "__*"):
+        own.unlink(missing_ok=True)

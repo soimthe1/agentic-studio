@@ -47,7 +47,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         raise ConfigError(f"tools config {p} is not valid YAML: {exc}") from None
     if not isinstance(data, dict):
         raise ConfigError(f"tools config {p} must be a mapping")
-    unknown = set(data) - set(SECTIONS) - {"version", "contracts_dir"}
+    unknown = set(data) - set(SECTIONS) - {"version", "contracts_dir", "places", "code_tools"}
     if unknown:
         raise ConfigError(f"tools config has unknown sections: {sorted(unknown)}")
     _check_no_inline_secrets(data)
@@ -112,7 +112,7 @@ def list_connections(section: str, cfg: dict[str, Any] | None = None) -> list[st
     return sorted((cfg.get(section) or {}).keys())
 
 
-def secret(conn: dict[str, Any], key: str, required: bool = True) -> str | None:
+def secret(conn: dict[str, Any], key: str, required: bool = True, optional: bool = False) -> str | None:
     """Resolve ``<key>_env`` from the environment. The value is never logged or returned to the LLM."""
     env_name = conn.get(f"{key}_env")
     if not env_name:
@@ -128,6 +128,23 @@ def secret(conn: dict[str, Any], key: str, required: bool = True) -> str | None:
             folder = None
         value = vault.read(folder, str(env_name))
     if not value:
+        if optional:   # e.g. a person's own sign-in: not saved is a normal answer, not an error
+            return None
         raise ConfigError(f"no saved sign-in for '{conn.get('_name')}': enter its user id and password on the Tools page "
                           f"(or set {env_name})")
     return value
+
+
+def places(cfg: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Shared folders an administrator connected (each sub-folder of the places root is one, by its name):
+    {name: {"path": ..., "writable": bool}}. Tools read them freely; writing needs a person's approval unless the
+    folder is listed under places.writable (e.g. an outbox for a transfer). Empty when the root is not there."""
+    try:
+        conf = (cfg if cfg is not None else load_config()).get("places") or {}
+    except ConfigError:
+        conf = {}
+    root = Path(conf.get("root") or os.environ.get("STUDIO_PLACES_DIR") or "/data/places")
+    free = {str(x) for x in conf.get("writable") or []}
+    if not root.is_dir():
+        return {}
+    return {p.name: {"path": str(p), "writable": p.name in free} for p in sorted(root.iterdir()) if p.is_dir()}

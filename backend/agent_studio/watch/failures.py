@@ -46,6 +46,19 @@ def message(agent_name: str, when: str, reason: str) -> str:
             f"Reason: {reason[:300] or 'no answer'}. Open Runs to see what happened.")
 
 
+_told: set[str] = set()   # approvals already announced (ponytail: in memory; after a restart each waiting one is told once more)
+
+
+def approval_message(agent_name: str, proposal: str) -> str:
+    from agent_studio.brand import brand
+
+    url = (settings.load()["app"].get("public_url") or "").rstrip("/")
+    text = " ".join((proposal or "").split())
+    return (f"{brand()['name']}: the agent '{agent_name}' is waiting for a person's approval before it changes anything. "
+            f"It proposes: {text[:300]}{'...' if len(text) > 300 else ''} Open Approvals to decide"
+            + (f": {url}/approvals" if url else ".") )
+
+
 def _title() -> str:
     from agent_studio.brand import brand
 
@@ -186,6 +199,14 @@ async def check_once() -> int:
                     sent += 1
                 except httpx.HTTPError as exc:
                     log.warning("failure watch: could not post to %s: %s", ch["name"], exc)
+            # an action waiting for a person: say so once (a run it started by itself may wait for days otherwise)
+            try:
+                for p in await e.pending_approvals(row["agent_id"]):
+                    if p["id"] not in _told and ch:
+                        await post(approval_message(name, p["proposal"]), "waiting for your approval")
+                        _told.add(p["id"])
+            except Exception:  # noqa: BLE001 - the watch keeps going
+                log.exception("approval notice failed for %s", row["agent_id"])
             # every run it did by itself is checked against its goal (once more on a miss, then people are told)
             try:
                 await goals.check_runs(e, row["agent_id"], name, new, post)

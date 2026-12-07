@@ -69,6 +69,7 @@ services:
       - files:/data/files
       - contracts:/data/contracts
       - toolkit:/data/toolkit
+      - places:/data/places
     ports: ["127.0.0.1:${STUDIO_ENGINE_PORT:-7860}:7860"]   # engine console: this computer only
     depends_on:
       postgres: {condition: service_healthy}
@@ -98,4 +99,5 @@ volumes:
   engine:
   files:
   contracts:
+  places:
   toolkit:

@@ -10,6 +10,7 @@ engine call carry the user's own identity.
 from __future__ import annotations
 
 import html
+import json
 import logging
 from pathlib import Path
 
@@ -104,23 +105,46 @@ def _page(error: str = "", username: str = "", status: int = 200, first: bool = 
     from agent_studio.brand import brand as _brand
 
     brand = _brand()
+    name, name_ar = brand["name"], brand.get("name_ar") or brand["name"]
     if first:
-        words = {"{{TITLE}}": "Create the administrator", "{{ACTION}}": "/auth/setup", "{{BUTTON}}": "Create and sign in",
-                 "{{HINT}}": f"First start: choose the administrator's username and a password of at least {MIN_PASSWORD} "
-                             "characters. The administrator then adds everyone else on Settings.",
-                 "{{FOOT}}": "Shown once, until the first account exists."}
+        en = {"title": "Create the administrator", "button": "Create and sign in",
+              "hint": f"First start: choose the administrator's username and a password of at least {MIN_PASSWORD} "
+                      "characters. The administrator then adds everyone else on Settings.",
+              "foot": "Shown once, until the first account exists."}
+        ar = {"title": "إنشاء حساب المسؤول", "button": "إنشاء وتسجيل الدخول",
+              "hint": f"التشغيل الأول: اختر اسم مستخدم المسؤول وكلمة مرور لا تقل عن {MIN_PASSWORD} أحرف. "
+                      "بعد ذلك يضيف المسؤول بقية المستخدمين من صفحة الإعدادات.",
+              "foot": "تظهر هذه الصفحة مرة واحدة فقط، حتى يُنشأ أول حساب."}
     elif local():
-        words = {"{{TITLE}}": "Sign in", "{{ACTION}}": "/auth/login", "{{BUTTON}}": "Sign in",
-                 "{{HINT}}": f"Use the account your {brand['name']} administrator gave you.",
-                 "{{FOOT}}": "No account yet? Ask your administrator."}
+        en = {"title": "Sign in", "button": "Sign in", "hint": f"Use the account your {name} administrator gave you.",
+              "foot": "No account yet? Ask your administrator."}
+        ar = {"title": "تسجيل الدخول", "button": "تسجيل الدخول", "hint": f"استخدم الحساب الذي منحك إياه مسؤول {name_ar}.",
+              "foot": "لا تملك حساباً بعد؟ اطلبه من المسؤول."}
     else:
-        words = {"{{TITLE}}": "Sign in", "{{ACTION}}": "/auth/login", "{{BUTTON}}": "Sign in",
-                 "{{HINT}}": "Use your network account, the same username and password you use to sign in to Windows.",
-                 "{{FOOT}}": f"Access is granted by your {brand['name']} group membership."}
+        en = {"title": "Sign in", "button": "Sign in",
+              "hint": "Use your network account, the same username and password you use to sign in to Windows.",
+              "foot": f"Access is granted by your {name} group membership."}
+        ar = {"title": "تسجيل الدخول", "button": "تسجيل الدخول",
+              "hint": "استخدم حساب الشبكة: نفس اسم المستخدم وكلمة المرور اللذين تدخل بهما إلى Windows.",
+              "foot": f"يُمنح الوصول إلى {name_ar} حسب عضويتك في مجموعات الشبكة."}
+    errors_ar = {   # every message a person can meet here; anything else (an administrator's setting) stays as written
+        "Too many attempts. Wait a minute and try again.": "محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى.",
+        "Username or password is incorrect.": "اسم المستخدم أو كلمة المرور غير صحيحة.",
+        f"Your account is not in a {name} access group. Ask your administrator.":
+            f"حسابك ليس ضمن مجموعات الوصول إلى {name_ar}. اطلب ذلك من المسؤول.",
+        f"Your {name} account is disabled. Ask your administrator.": f"حسابك في {name_ar} معطّل. اطلب ذلك من المسؤول.",
+        f"{name} is not available right now. Try again in a minute.": f"{name_ar} غير متاح حالياً. حاول مرة أخرى بعد دقيقة.",
+    }
+    en["error"], ar["error"] = error, errors_ar.get(error, error)
+    en["tagline"], ar["tagline"] = brand["tagline"], brand.get("tagline_ar") or brand["tagline"]
+    words = {"{{TITLE}}": en["title"], "{{ACTION}}": "/auth/setup" if first else "/auth/login", "{{BUTTON}}": en["button"],
+             "{{HINT}}": en["hint"], "{{FOOT}}": en["foot"]}
     page = (STATIC / "login.html").read_text(encoding="utf-8")
-    for key, value in (("{{BRAND}}", brand["name"]), ("{{BRAND_AR}}", brand["name_ar"]),
+    for key, value in (("{{BRAND}}", name), ("{{BRAND_AR}}", brand["name_ar"]),
                        ("{{TAGLINE}}", brand["tagline"]), ("{{USERNAME}}", username), ("{{ERROR}}", error), *words.items()):
         page = page.replace(key, html.escape(value))
+    # both languages for the switch on the page (read by login.js; JSON in a data block runs nothing)
+    page = page.replace("{{WORDS}}", json.dumps({"en": en, "ar": ar}, ensure_ascii=False).replace("<", "\\u003c"))
     page = page.replace("{{ERROR_HIDDEN}}", "" if error else "hidden").replace("{{INVALID}}", "true" if error else "false")
     page = page.replace("{{CONFIRM_HIDDEN}}", "" if first else "hidden")
     return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-store"})

@@ -20,7 +20,7 @@ export function Executions() {
         {runs.error && <Failed message={runs.error} retry={runs.reload} />}
         {runs.data && runs.data.length === 0 && <Empty title={t("exec.emptyTitle")} text={t("exec.emptyText")} />}
         <div className="list">
-          {(runs.data ?? []).map((r) => (
+          {[...(runs.data ?? [])].sort((x, y) => (y.started_at || "").localeCompare(x.started_at || "")).map((r) => (
             <Link className="row" key={`${r.agent_id}-${r.session_id}`} to={`/executions/${encodeURIComponent(r.session_id)}`} style={{ textDecoration: "none", color: "inherit" }}>
               <span className="chip"><Icon name="run" /></span>
               <span className="txt">

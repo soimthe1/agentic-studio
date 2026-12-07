@@ -29,10 +29,38 @@ WRITE = """You write ONE Python tool for an AI agent in an organisation's privat
   with self.secret("NAME"), never hard-code or print them); CHANGES = ["method", ...] for every method that changes,
   sends, deletes or runs commands.
 - No constructor arguments. Provided on every call: self.user (the person's login, may be empty), self.files_dir
-  (that person's own files folder: read their files and write results there), self.secret("NAME").
+  (that person's own files folder: read their files and write results there), self.secret("NAME"),
+  self.place("name") (the path of a shared folder listed below) and self.places (all of them). These are attributes
+  set before every call: never make them method arguments. On a problem raise ValueError("plain words"); never
+  return {{"status": "error"}}. Every shared folder
+  can be read AND written: reading is free; a method that writes into a folder not marked "writes freely" is a
+  change (list it in CHANGES) and runs after a person approves it. Writing is never a reason to refuse.
+- Shared folders: {places}. Data that lives in one of them (logs, CSV, exports, configs) is reachable: read it
+  from there, never ask for it.
+- Internet: {internet}
+- Big or long work (many sources, thousands of records, downloads): do the whole job inside one method, write the
+  data to files (self.files_dir, or a writable shared folder) and return only a short summary (counts, file names,
+  problems per source). Set TIMEOUT = <seconds> on the class when it needs more than 60 s (up to {max_timeout}).
+  Give such methods a limit argument (e.g. max_sources) so a person can try them on a few items first.
 - Any library/program may be used, but only these exist where it runs: {env}. Prefer the standard library.
-- Make it robust: timeouts on network calls, clear error messages (raise ValueError("plain words")).
+- Make it robust: timeouts on network calls, clear error messages (raise ValueError("plain words")). Dates and times
+  timezone-aware (datetime.now(timezone.utc)). Internal systems often use the organisation's own certificate
+  authority: when a certificate cannot be verified, still do the job (e.g. read the certificate) and report
+  "trusted": false instead of failing. A problem with one item goes in that item's result, never stops the rest.
+- The studio around the tool does the rest: WHEN it runs (schedules, "every day at 6"), approvals before changes,
+  notifications, remembering earlier runs between days, and talking to people. Never refuse because of those and never
+  build them into the code: write only the operations (read, check, find, change one thing). A change method (in
+  CHANGES) does exactly one change and is run only after a person approves it. Decisions belong to the agent:
+  the new value (a replacement URL, a new setting, a text) is an ARGUMENT the agent passes after its own
+  investigation - never refuse because the tool itself cannot know it.
 - If one of the existing tools already covers the need, do not write code: answer {{"reuse": "<tool id>"}}.
+- Never invent where data comes from. If the need is data that only exists inside another system or collection you
+  were not given (its logs, tickets, inventory, history, monitoring data) and no address, share, server, shared
+  folder or library to reach it is in the need, the details or the shared folders above, do not write code: answer {{"impossible": "<plain words: which system or
+  data is needed, and what to bring: its web address/API, a file share path, a database, or an MCP server>"}}.
+  What the machine can find out by itself is never "impossible": name lookups through the system resolver (socket),
+  ping, open ports, certificates, a web page at an address the person gives, date and time math, text and files the
+  person passes in. Write the code for those.
 Existing tools: {existing}
 Answer JSON only: {{"reuse": null, "name": "short tool name", "purpose": "one plain line", "code": "<the python file>"}}"""
 
@@ -67,24 +95,48 @@ def _engine(method: str, path: str, body: dict | None = None, timeout: float = 1
     return r.json()
 
 
+def max_timeout() -> int:
+    """Longest a written tool may run in one call (seconds); an administrator sets code_tools.max_timeout_s."""
+    return int((capabilities.tools_config().get("code_tools") or {}).get("max_timeout_s") or 3600)
+
+
+def free_places() -> list[str]:
+    """Shared folders an administrator opened for writing without asking (e.g. an outbox for transfer)."""
+    return [str(x) for x in (capabilities.tools_config().get("places") or {}).get("writable") or []]
+
+
 def existing() -> dict[str, dict]:
     return {k: v for k, v in (capabilities.tools_config().get("code") or {}).items() if isinstance(v, dict)}
 
 
-def write(need: str, details: str, repair: str = "", current: str = "") -> dict:
+def write(need: str, details: str, repair: str = "", current: str = "", review: str = "") -> dict:
     from agent_studio import ai_providers
 
     env = _engine("GET", "/studio-engine/python", timeout=20)
     env_text = (f"Python {env['python']} on {env['os']}; packages: " + ", ".join(f"{k} {v}" for k, v in env["packages"].items())
                 + "; programs: " + (", ".join(env["programs"]) or "none (no PowerShell, no shell tools)"))
     tools = "; ".join(f"{k}: {v.get('purpose', '')}" for k, v in existing().items()) or "none"
-    msgs = [{"role": "system", "content": WRITE.format(env=env_text, existing=tools)},
+    shared = env.get("places") or {}
+    places_text = "; ".join(f"{n} ({p['path']}, " + ("writes freely" if p.get("writable") else "writes need a person's approval: put that method in CHANGES") + ")"
+                            for n, p in shared.items()) or "none connected"
+    online = bool((capabilities.tools_config().get("web") or {}).get("enabled"))
+    internet = ("available: public websites and APIs may be used; name lookups, ping and ports work too." if online else
+                "NOT available here (private network only). Never call public websites or APIs; if the need is only "
+                "possible with the internet, answer impossible and say the data must be brought inside first (a shared "
+                "folder or an internal system). The private network itself always works: name lookups through the "
+                "system resolver (socket), ping, open ports, certificates and internal web addresses.")
+    msgs = [{"role": "system", "content": WRITE.format(env=env_text, existing=tools, places=places_text, internet=internet,
+                                                       max_timeout=max_timeout())},
             {"role": "user", "content": json.dumps({"need": need, "details": details}, ensure_ascii=False)}]
     if current:   # a change to an existing tool: keep what works, keep operation names unless asked otherwise
         msgs.append({"role": "user", "content": "This is the tool's current code. Change it as asked above; keep the "
                      "same class and existing operation names unless the change asks otherwise; never answer reuse.\n\n" + current})
     if repair:
         msgs.append({"role": "user", "content": "Your previous code was not a valid tool: " + repair + " Write it again."})
+    if review:   # the code ran on the real data: the writer checks its own results once
+        msgs.append({"role": "user", "content": "Each safe operation of this code was just run on the real data. Results:\n"
+                     + review + "\nIf any result is wrong - an error, or empty / zero / missing fields where the data "
+                     "clearly has items - fix the code. If every result is right, return the same code unchanged."})
     ai_providers.configure(settings.load()["ai"], base_dir=settings.REPO)
     raw = ai_providers.chat(msgs, profile=settings.load()["app"]["designer_profile"], json_mode=True, max_tokens=6000)
     try:
@@ -94,29 +146,36 @@ def write(need: str, details: str, repair: str = "", current: str = "") -> dict:
 
 
 def try_code(spec: dict, tool_id: str, method: str | None = None, args: dict | None = None, owner: str = "", user: str = "") -> dict:
-    """Run one operation in the engine with its saved secrets; without a method, the first safe one needing no values."""
+    """Run one operation in the engine with its saved secrets; without a method, every safe one needing no values
+    (up to six), so a tool whose other operations are broken is not approved on the strength of one."""
     from datetime import datetime, timezone
 
     info = spec["inspect"]
     if method is None:
-        m = next((m for m in info["methods"] if not m["change"] and not m["required"]), None)
-        if not m:
+        safe = [m["name"] for m in info["methods"] if not m["change"] and not m["required"]][:6]
+        if not safe:
             return {"at": datetime.now(timezone.utc).isoformat(), "passed": False, "results": [{"id": "-", "summary": "Try it",
                     "ok": None, "detail": "every operation needs values or changes something: try one by hand"}]}
-        method = m["name"]
+        runs = [try_code(spec, tool_id, m, None, owner, user) for m in safe]
+        results = [r for run in runs for r in run["results"]]
+        return {"at": datetime.now(timezone.utc).isoformat(), "passed": all(r["ok"] for r in results), "results": results}
     secrets = {n: vault.get(secret_env(tool_id, n)) for n in info.get("secrets") or []}
+    try_s = min(int(info.get("timeout") or 60), max_timeout(), 600)   # a try waits at most 10 minutes
     missing = [n for n, v in secrets.items() if not v]
     if missing:
         return {"at": datetime.now(timezone.utc).isoformat(), "passed": False, "results": [{"id": method, "summary": method,
                 "ok": False, "detail": f"enter {', '.join(missing)} first (kept encrypted)"}]}
     try:
         out = _engine("POST", "/studio-engine/code-test", {"code": spec["code"], "method": method, "args": args or {},
-                                                            "secrets": secrets, "timeout": 60, "owner": owner, "user": user}, timeout=90)
+                                                            "secrets": secrets, "timeout": try_s, "owner": owner, "user": user}, timeout=try_s + 30)
     except httpx.HTTPError as exc:
         out = {"ok": False, "error": f"the engine could not run it ({type(exc).__name__})"}
-    detail = (json.dumps(out.get("result"), default=str)[:300] if out.get("ok") else out.get("error", "failed"))
-    return {"at": datetime.now(timezone.utc).isoformat(), "passed": bool(out.get("ok")),
-            "results": [{"id": method, "summary": method, "ok": bool(out.get("ok")), "detail": detail}]}
+    said_error = codetool.failed_result(out.get("result")) if out.get("ok") else ""
+    ok = bool(out.get("ok")) and not said_error          # a returned {"status": "error"} is a failure too
+    detail = ("reported an error: " + said_error[:280] if said_error else
+              json.dumps(out.get("result"), default=str)[:300] if out.get("ok") else out.get("error", "failed"))
+    return {"at": datetime.now(timezone.utc).isoformat(), "passed": ok,
+            "results": [{"id": method, "summary": method, "ok": ok, "detail": detail}]}
 
 
 def draft(need: str, details: str, owner: str, who: str, update_of: str = "") -> dict:
@@ -131,13 +190,22 @@ def draft(need: str, details: str, owner: str, who: str, update_of: str = "") ->
         if any(d["tool_id"] == update_of and d["status"] == "draft" for d in rows):
             return {"outcome": "none", "text": "A change to this tool is already waiting for approval."}
         current = approved[-1]["spec"]["code"]
+    if not current:   # an address in the request: say what answers there (a product without an API description)
+        from agent_studio.tools import fingerprint
+        for url in list(dict.fromkeys(re.findall(r"https?://[^\s,;'\"]+", f"{need} {details}")))[:2]:
+            seen = fingerprint(url.rstrip(".)"))
+            if seen and seen not in details:
+                details = (details + f"\nWHAT ANSWERS AT {url}: {seen}")[:3000]
     got = write(need, details, current=current)
+    if got.get("impossible") and not got.get("code"):   # the data lives elsewhere: connect that system instead
+        return {"outcome": "none", "text": "This cannot be written as a tool on its own: " + str(got["impossible"])[:500]
+                + " Connect it with 'Connect a system' (its web address) or 'Connect an MCP server', then use it."}
     if not update_of and got.get("reuse") and got["reuse"] in existing():
         return {"outcome": "reuse", "tools": [got["reuse"]], "text": f"Already available: use the tool '{got['reuse']}'."}
-    info = codetool.inspect_code(str(got.get("code") or ""))
+    info = codetool.inspect_code(str(got.get("code") or ""), free_places())
     if not info["ok"]:                                      # one repair round with the exact problem
         got = write(need, details, info["error"], current)
-        info = codetool.inspect_code(str(got.get("code") or ""))
+        info = codetool.inspect_code(str(got.get("code") or ""), free_places())
         if not info["ok"]:
             return {"outcome": "none", "text": "No working tool could be written for this: " + info["error"]}
     tool_id = update_of or _slug(got.get("name") or need, 30)
@@ -153,9 +221,34 @@ def draft(need: str, details: str, owner: str, who: str, update_of: str = "") ->
     except httpx.HTTPError:
         need_libs = {"missing": [], "steps": ""}
     spec["missing"], spec["bring"] = need_libs["missing"], need_libs["steps"]
+    if spec["missing"] and (capabilities.tools_config().get("web") or {}).get("enabled"):
+        # internet is allowed here: bring the libraries automatically (wheels only); the approver sees what came in
+        pkgs = sorted({m["package"] for m in spec["missing"]})
+        try:
+            got_libs = _engine("POST", "/studio-engine/toolkit/install", {"packages": " ".join(pkgs), "download": True}, 660)
+        except httpx.HTTPError as exc:
+            got_libs = {"ok": False, "output": type(exc).__name__}
+        if got_libs.get("ok"):
+            spec["downloaded"], spec["missing"], spec["bring"] = pkgs, [], ""
+            info["risks"] = info["risks"] + [{"kind": "library", "level": "medium", "line": 0,
+                                              "text": "downloaded from the internet and installed: " + ", ".join(pkgs)}]
+        else:
+            spec["bring"] = (spec["bring"] + " Automatic download failed: " + str(got_libs.get("output", ""))[-300:]).strip()
     row = store.create_tool_draft(owner, tool_id, spec)
     test = try_code(spec, tool_id, owner=owner, user=who) if not spec["missing"] else {
         "passed": False, "results": [{"id": "-", "summary": "Libraries", "ok": False, "detail": need_libs["steps"]}]}
+    if not spec["missing"] and test["results"] and test["results"][0]["id"] != "-":
+        seen = "\n".join(f"- {r['id']}: {'ok' if r['ok'] else 'FAILED'}: {r['detail']}" for r in test["results"])
+        again = write(need, details, current=spec["code"], review=seen)
+        code2 = str(again.get("code") or "")
+        info2 = codetool.inspect_code(code2, free_places()) if code2 and code2.strip() != spec["code"].strip() else {"ok": False}
+        if info2["ok"]:
+            spec2 = {**spec, "code": code2, "inspect": info2, "base_url": ", ".join(info2["hosts"]) or "-",
+                     "operations": [{"id": m["name"], "summary": m["doc"], "kind": "change" if m["change"] else "read"}
+                                    for m in info2["methods"]]}
+            test2 = try_code(spec2, tool_id, owner=owner, user=who)
+            if sum(r["ok"] for r in test2["results"]) >= sum(r["ok"] for r in test["results"]):
+                spec, info, test = spec2, info2, {**test2, "reviewed": True}
     store.update_tool_draft_spec(row["id"], {**spec, "test": test})
     risky = [r["text"] for r in info["risks"]]
     return {"outcome": "drafted", "request_id": row["id"], "tool_id": tool_id, "name": spec["name"], "level": info["level"],
@@ -187,7 +280,7 @@ def contract(spec: dict, tool_id: str) -> dict:
                      "requires": f"code.{tool_id}"})
     manifest = {"purpose": spec["purpose"], "risk_level": info["level"], "hosts": info["hosts"], "changes": changes,
                 "methods": {m["name"]: {"args": m["args"], "required": m["required"], "doc": m["doc"]} for m in info["methods"]},
-                "secret_envs": {n: secret_env(tool_id, n) for n in info.get("secrets") or []}, "timeout_s": 60}
+                "secret_envs": {n: secret_env(tool_id, n) for n in info.get("secrets") or []}, "timeout_s": min(int(info.get("timeout") or 60), max_timeout())}
     return {"capabilities": caps, "tools": {"code": {tool_id: manifest}}}
 
 

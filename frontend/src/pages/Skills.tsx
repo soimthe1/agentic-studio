@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { skillApi, type SkillCard } from "../api";
@@ -22,7 +23,7 @@ export function Skills() {
   return (
     <>
       <Topbar title={<>{t("skills.title")}<small className="tech">{t("tech.skills")}</small></>} subtitle={t("skills.intro")}>
-        {!open && <button className="btn primary" onClick={() => setOpen(true)}>{t("skills.new")}</button>}
+        {!open && <button className="btn primary" onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />{t("skills.add")}</button>}
       </Topbar>
       {open && <NewSkill onDone={() => { setOpen(false); list.reload(); }} />}
       {msg && <p className="notice err" role="alert">{msg}</p>}

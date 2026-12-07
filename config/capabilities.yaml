@@ -54,7 +54,7 @@ capabilities:
     requires: documents
   - id: save_data
     label: Save data as a file
-    description: Keep collected data as a file in your files - a SQLite database, CSV, Excel or JSON.
+    description: Keep collected data as a file in your files - a SQLite database, CSV, Excel, JSON or parquet.
     examples: [build a SQLite database of the results, export to Excel, monthly data file]
     tool: {component: "ext:studio:SaveDataComponent@official", params: {}}
     side_effect: files

@@ -43,7 +43,7 @@ def _check_url(url: str, cfg: dict) -> str:
     return u.geturl()
 
 
-def fetch(url: str, mode: str = "text", max_chars: int = 20000) -> tuple[dict[str, Any], bytes]:
+def fetch(url: str, mode: str = "text", max_chars: int = 8000) -> tuple[dict[str, Any], bytes]:
     """Return (result for the model, raw bytes)."""
     cfg = _cfg()
     if mode not in MODES:

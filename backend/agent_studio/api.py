@@ -117,7 +117,11 @@ async def delete_agent(agent_id: str, request: Request):
     from agent_studio import activity
 
     async with Engine(request) as e:
-        await activity.note_as(e, "deleted an agent", agent_id)
+        try:   # the log keeps the name: once deleted, an id means nothing to anyone
+            name = next((a["name"] for a in await e.list_agents() if a["id"] == agent_id), None) or agent_id
+        except HTTPException:
+            name = agent_id
+        await activity.note_as(e, "deleted an agent", name, agent_id)   # the name to read, the id to search by
         await e.delete_agent(agent_id)
     from fastapi.concurrency import run_in_threadpool
 

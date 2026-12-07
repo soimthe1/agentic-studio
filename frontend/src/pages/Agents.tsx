@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, Copy, Pause, Pencil, Play, Plug, Rocket, Share2, Trash2, Workflow } from "lucide-react";
+import { Archive, Copy, MoreHorizontal, Pause, Pencil, Play, Plug, Plus, Rocket, Share2, Trash2, Workflow } from "lucide-react";
 import { McpPanel } from "../components/McpPanel";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Agent, when } from "../api";
@@ -62,7 +62,7 @@ export function Agents() {
       <Topbar title={t("agents.title")} subtitle={q ? t("agents.filtered", { q }) : t("top.sub.agents")}>
         {q && <Link className="btn ghost" to="/agents">{t("agents.clear")}</Link>}
         <label className="toggle"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> {t("life.showRetired")}</label>
-        <Link className="btn primary" to="/create">{t("agents.new")}</Link>
+        <Link className="btn primary" to="/create"><Plus size={16} aria-hidden="true" />{t("nav.createAgent")}</Link>
       </Topbar>
       {lifeErr && <p className="notice err" role="alert">{lifeErr}</p>}
 
@@ -73,7 +73,7 @@ export function Agents() {
           {agents.error && <Failed message={agents.error} retry={agents.reload} />}
           {agents.data && agents.data.length === 0 && (
             <Empty title={t("agents.emptyTitle")} text={t("agents.emptyText")}>
-              <Link className="btn primary" to="/create">{t("agents.new")}</Link>
+              <Link className="btn primary" to="/create"><Plus size={16} aria-hidden="true" />{t("nav.createAgent")}</Link>
             </Empty>
           )}
           {agents.data && agents.data.length > 0 && shown.length === 0 && <p className="empty">{t("agents.noMatch", { q })}</p>}
@@ -107,15 +107,21 @@ export function Agents() {
                     {a.state === "paused" || a.state === "retired"
                       ? <button className="btn" onClick={() => life(a, "resume")}><Play size={16} />{t("life.resume")}</button>
                       : <Link className="btn primary" to={`/agents/${a.id}/run`}>{t("agents.run")}</Link>}
-                    {(a.state ?? "built") === "built" && <button className="icon-btn" title={t("life.publish")} aria-label={`${t("life.publish")} ${a.name}`} onClick={() => life(a, "publish")}><Rocket size={18} /></button>}
-                    {a.state === "live" && <button className="icon-btn" title={t("life.pause")} aria-label={`${t("life.pause")} ${a.name}`} onClick={() => life(a, "pause")}><Pause size={18} /></button>}
-                    {a.state !== "retired" && <button className="icon-btn" title={t("life.retire")} aria-label={`${t("life.retire")} ${a.name}`} onClick={() => life(a, "retire")}><Archive size={18} /></button>}
-                    {a.state === "live" && <button className={`icon-btn${a.shared ? " on" : ""}`} title={t(a.shared ? "shared.stop" : "shared.share")} aria-pressed={!!a.shared} aria-label={`${t(a.shared ? "shared.stop" : "shared.share")} ${a.name}`} onClick={() => share(a)}><Share2 size={18} /></button>}
-                    {a.state === "live" && <button className="icon-btn" title={t("mcp.title") + " (MCP)"} aria-label={`${t("mcp.title")} ${a.name}`} onClick={() => setMcpFor(a)}><Plug size={18} /></button>}
-                    <button className="icon-btn" title={t("agents.copy")} aria-label={`${t("agents.copy")} ${a.name}`} onClick={() => duplicate(a)}><Copy size={18} /></button>
-                    <Link className="icon-btn" to={`/agents/${a.id}/steps`} title={t("agents.steps2")} aria-label={`${t("agents.steps2")} ${a.name}`}><Workflow size={18} /></Link>
-                    {draft && <Link className="icon-btn" to={`/create/${draft.id}`} title={t("agents.change")} aria-label={`${t("agents.change")} ${a.name}`}><Pencil size={18} /></Link>}
-                    <button className="icon-btn danger" onClick={() => remove(a)} title={t("agents.delete")} aria-label={`${t("agents.delete")} ${a.name}`}><Trash2 size={18} /></button>
+                    {(a.state ?? "built") === "built" && <button className="btn" onClick={() => life(a, "publish")}><Rocket size={16} />{t("life.publish")}</button>}
+                    {draft && <Link className="btn" to={`/create/${draft.id}`}><Pencil size={16} />{t("agents.change")}</Link>}
+                    {a.state === "live" && <button className={`btn${a.shared ? " on" : ""}`} aria-pressed={!!a.shared} onClick={() => share(a)}><Share2 size={16} />{t(a.shared ? "shared.stop" : "shared.share")}</button>}
+                    {/* the rest, labelled, in one menu: nobody has to guess what an icon means */}
+                    <details className="more-menu">
+                      <summary className="btn ghost" aria-label={`${t("agents.more")} ${a.name}`}><MoreHorizontal size={16} />{t("agents.more")}</summary>
+                      <div className="more-panel" role="menu" onClick={(e) => { (e.currentTarget.parentElement as HTMLDetailsElement).open = false; }}>
+                        {a.state === "live" && <button role="menuitem" onClick={() => life(a, "pause")}><Pause size={16} />{t("life.pause")}</button>}
+                        <Link role="menuitem" to={`/agents/${a.id}/steps`}><Workflow size={16} />{t("agents.steps2")}</Link>
+                        <button role="menuitem" onClick={() => duplicate(a)}><Copy size={16} />{t("agents.copy")}</button>
+                        {a.state === "live" && <button role="menuitem" onClick={() => setMcpFor(a)}><Plug size={16} />{t("mcp.title")}<small className="tech">MCP</small></button>}
+                        {a.state !== "retired" && <button role="menuitem" onClick={() => life(a, "retire")}><Archive size={16} />{t("life.retire")}</button>}
+                        <button role="menuitem" className="danger" onClick={() => remove(a)}><Trash2 size={16} />{t("agents.delete")}</button>
+                      </div>
+                    </details>
                   </div>
                 </article>
               );

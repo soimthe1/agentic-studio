@@ -1134,7 +1134,7 @@ dialog.mcp-panel::backdrop { background: rgba(0, 20, 22, .6); }
 .topbar .page-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar .page-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .list-card > .skill-grid { flex: 1; min-height: 0; overflow-y: auto; align-content: start; }
-.skill ol { max-height: 220px; overflow-y: auto; }
+.skill ol { max-height: none; overflow: visible; }   /* every step readable: the card grows instead of hiding steps in an inner scroll */
 .sys-tile .chip { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); flex: none; }
 .sys-tile > small { flex: none; display: block; line-height: 1.45; }
 /* pages with their own actions: search shrinks to its icon and opens when used, so the row never overflows */
@@ -1142,16 +1142,14 @@ dialog.mcp-panel::backdrop { background: rgba(0, 20, 22, .6); }
 .sys-tile .chip .ico, .sys-tile .chip .ico svg { width: 20px; height: 20px; display: block; }
 .auto-addr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); width: 100%; } .auto-addr .help { grid-column: 1 / -1; margin: 0; }
 
-/* pages with their own actions, on narrower screens: search shrinks to its icon (opens when used) and the theme
-   switch shows icons only, so the row never overflows */
-@media (max-width: 1700px) {
-  .topbar:has(.page-actions) .search { min-width: 44px; width: 44px; padding: 0 13px; transition: width .15s; }
-  .topbar:has(.page-actions) .search:focus-within { width: 240px; }
-  .topbar:has(.page-actions) .search svg { flex: none; }
-  .topbar:has(.page-actions) .search input::placeholder { color: transparent; }
-  .topbar:has(.page-actions) .search:focus-within input::placeholder { color: var(--text-muted); }
-  .topbar:has(.page-actions) .seg-label { display: none; }
-}
+/* one top row on every page: search is its icon (opens when used), the theme switch shows icons */
+.topbar .search { min-width: 44px; width: 44px; padding: 0 13px; transition: width .15s; }
+.topbar .search:focus-within { width: 240px; }
+.topbar .search svg { flex: none; }
+.topbar .search input::placeholder { color: transparent; }
+.topbar .search:focus-within input::placeholder { color: var(--text-muted); }
+.topbar .seg-label { display: none; }
+@media (prefers-reduced-motion: reduce) { .topbar .search { transition: none; } }
 @media (max-width: 1500px) {   /* small laptops: page actions drop their small tech labels and get tighter */
   .topbar .page-actions .tech { display: none; }
   .topbar .page-actions .btn { padding: 0 var(--space-3); }
@@ -1204,3 +1202,83 @@ dialog.mcp-panel::backdrop { background: rgba(0, 20, 22, .6); }
 /* Settings -> AI models: two fields per row so the card fits the screen */
 .setup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 @media (max-width: 900px) { .setup-grid { grid-template-columns: 1fr; } }
+
+/* Operations picker (Systems > connect): picked first, areas, search, filters */
+.op-picker { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+.op-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.op-search { position: relative; flex: 1 1 260px; min-width: 0; display: flex; align-items: center; }
+.op-search svg { position: absolute; inset-inline-start: 12px; color: var(--text-muted); pointer-events: none; }
+.op-search .input { width: 100%; padding-inline-start: 36px; }
+.op-bar .seg small { opacity: .7; font-size: 12px; }
+.op-areas { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 3px; }
+.op-area + .op-area { border-top: 1px solid var(--border); }
+.op-area > header { display: flex; align-items: center; gap: var(--space-2); padding: 4px 8px 4px 0; }
+.op-area-head { flex: 1; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; text-align: start; }
+.op-area-head svg { transition: transform .15s ease; color: var(--text-muted); }
+.op-area.open .op-area-head svg { transform: rotate(90deg); }
+[dir="rtl"] .op-area-head svg { transform: scaleX(-1); }
+[dir="rtl"] .op-area.open .op-area-head svg { transform: rotate(90deg); }
+.op-area-head small { color: var(--text-muted); font-size: 12px; }
+.op-area-head:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+.op-area > .caps { padding: 0 12px 12px; margin: 0; }
+.cap.op b { overflow-wrap: anywhere; }
+.cap.op small { overflow-wrap: anywhere; }
+.op-empty { color: var(--text-muted); padding: var(--space-3) 0; }
+.sys-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-3); }
+.sys-head h2 { margin: 0; }
+.sys-head h2 small { color: var(--text-muted); font-weight: 400; font-size: 14px; margin-inline-start: 6px; }
+.sys-head .op-bar { flex: 1; justify-content: flex-end; }
+@media (prefers-reduced-motion: reduce) { .op-area-head svg { transition: none; } }
+.tool-history { margin-top: 24px; }
+.tool-history > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+.tool-history > summary::-webkit-details-marker { display: none; }
+.tool-history > summary::before { content: ""; width: 8px; height: 8px; border-inline-end: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(-45deg); transition: transform .15s ease; }
+.tool-history[open] > summary::before { transform: rotate(45deg); }
+.tool-history > summary h2 { margin: 0; }
+.tool-history[open] > summary { margin-bottom: var(--space-3); }
+.card h2 small { color: var(--text-muted); font-weight: 400; font-size: 14px; margin-inline-start: 6px; }
+.add-tool { margin-bottom: 24px; }
+.add-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+.add-option { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: var(--space-4); text-align: start;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.add-option svg { color: var(--accent-2); }
+.add-option small { color: var(--text-muted); line-height: 1.45; }
+.add-option:hover:not(:disabled) { border-color: var(--accent-2); }
+.add-option:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.add-option:disabled { opacity: .6; cursor: progress; }
+@media (max-width: 720px) {   /* phones: a system card's actions wrap under its name instead of running off the card */
+  .sys-tile header { flex-wrap: wrap; row-gap: 6px; }
+  .sys-tile header b { flex: 1 1 60%; }
+}
+@media (max-width: 720px) {   /* phones: the journey is a row of its five step icons; the chat gets the width */
+  .create, .create > * { min-width: 0; max-width: 100%; }
+  .create > .journey { display: none; }   /* phones: the conversation gets the screen; stages show on wider screens */
+  .create > .thread { grid-row: 2; } .create > .composer { grid-row: 3; }
+  .sys-grid { grid-template-columns: minmax(0, 1fr); }
+  .topbar { flex-wrap: wrap; height: auto; row-gap: var(--space-2); }
+  .main { overflow-x: hidden; }
+  .card { max-width: 100%; }
+}
+/* agent card: labelled main actions + one "More" menu */
+.agent-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.agent-actions .btn.on { border-color: var(--accent-2); color: var(--accent-2); }
+.more-menu { position: relative; }
+.more-menu > summary { list-style: none; cursor: pointer; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-panel { position: absolute; inset-inline-start: 0; top: calc(100% + 4px); z-index: 30; min-width: 220px; display: flex; flex-direction: column;
+  padding: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 12px 28px -12px rgba(0,0,0,.45); }
+.more-panel > a, .more-panel > button { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 10px; border: 0; border-radius: 3px;
+  background: none; color: var(--text); font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+.more-panel > a:hover, .more-panel > button:hover, .more-panel > :focus-visible { background: var(--surface-2); }
+.more-panel > .danger { color: var(--danger); margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0 0 3px 3px; }
+.more-panel .tech { margin-inline-start: auto; }
+.more-abilities { margin-top: var(--space-2); }
+.more-abilities > summary { cursor: pointer; color: var(--accent-2); font-weight: 600; padding: 6px 0; }
+.more-abilities[open] > summary { margin-bottom: var(--space-2); }
+.more-abilities > .input { margin-bottom: var(--space-2); width: 100%; }
+.run-side { display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; }
+.run-side .quality { flex: 1; min-height: 0; }
+.alert-address h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; }
+.alert-address .copy-row { display: flex; align-items: center; gap: 6px; margin: var(--space-2) 0; }
+.alert-address code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px; background: var(--surface-2); border-radius: 3px; }
+.alert-address pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--surface-2); padding: 8px; border-radius: 3px; }

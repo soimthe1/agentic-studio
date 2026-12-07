@@ -45,7 +45,7 @@ export function Create() {
 
   useEffect(() => {
     if (!id) { setDesign(null); return; }
-    designApi.get(id).then(setDesign).catch((e: Error) => setError(e.message));
+    designApi.get(id).then(setDesign).catch((e: Error) => setError(/not found/i.test(e.message) ? t("create2.goneDraft") : e.message));
   }, [id]);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [design?.turns.length, busy]);
 

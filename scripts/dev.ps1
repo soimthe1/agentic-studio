@@ -5,7 +5,7 @@
 #            UI (Vite :5195) in this window and open the browser. Ctrl+C stops API + UI (on a fresh copy runs setup first)
 #   stop     stop the dev servers and the engine container
 #   status   show the engine container and what is listening on the dev ports
-#   logs     follow the engine logs; `start` prints the API in its window, the UI goes to logs\ui.log
+#   logs     follow the engine logs; `start` writes the API to logspi.log and the UI to logs\ui.log
 #   test     tests against the running stack (pytest), frontend type check
 #   seed     apply the version-controlled catalog policy (config\policy\catalog.yaml) to the engine
 #   docs     synchronize the generated sections of docs\REFERENCE.md with the repository (scripts\docs.py)
@@ -123,12 +123,15 @@ try {
             if ($LASTEXITCODE) { throw "Engine did not start - is Docker Desktop running?" }
             Say "Stopping any previous dev servers..."
             Stop-DevServers
-            $api = Start-Process -FilePath $Py -WorkingDirectory $Root -NoNewWindow -PassThru `
-                -ArgumentList "-m", "uvicorn", "agent_studio.app:app", "--host", $Host4, "--port", $Ports.api, "--reload", "--reload-dir", "backend"
-            # The UI runs in its own hidden console: uvicorn --reload restarts its worker on Windows by
-            # sending Ctrl+C to the whole console, which would otherwise also stop Vite on every code change.
+            # API and UI each run in their own hidden console: uvicorn --reload restarts its worker on Windows by
+            # sending Ctrl+C to the whole console, which would otherwise also stop Vite and this script (and with it
+            # every dev server) on every code change.
             $logDir = Join-Path $Root "logs"
             New-Item -ItemType Directory -Force $logDir | Out-Null
+            $apiLog = Join-Path $logDir "api.log"
+            $api = Start-Process -FilePath "cmd.exe" -WorkingDirectory $Root -WindowStyle Hidden -PassThru `
+                -ArgumentList "/c", "`"`"$Py`" -m uvicorn agent_studio.app:app --host $Host4 --port $($Ports.api) --reload --reload-dir backend > `"$apiLog`" 2>&1`""
+            Say "API output: $apiLog" Gray
             $uiLog = Join-Path $logDir "ui.log"
             $ui = Start-Process -FilePath "cmd.exe" -WorkingDirectory $Frontend -WindowStyle Hidden -PassThru `
                 -ArgumentList "/c", "npx vite --port $($Ports.ui) --strictPort > `"$uiLog`" 2>&1"
@@ -161,7 +164,7 @@ try {
         }
 
         "logs" {
-            Say "Following the engine container. The API logs in the start window; the UI in logs\ui.log." Yellow
+            Say "Following the engine container. The API logs to logspi.log; the UI to logs\ui.log." Yellow
             & docker compose -f (Join-Path $Root "docker-compose.yaml") logs -f engine
         }
 

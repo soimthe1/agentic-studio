@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from agent_studio import activity, roles, store
+from agent_studio import activity, director, roles, store
 from agent_studio.engine import Engine
 
 router = APIRouter(prefix="/api/studio/v1", tags=["Sharing"])
@@ -65,7 +65,8 @@ async def shared_list(request: Request):
         state = await run_in_threadpool(store.design_of_agent, row["agent_id"])
         plan = state.get("plan") or {}
         out.append({"id": row["agent_id"], "name": (state.get("prefs") or {}).get("name") or plan.get("name") or "Agent",
-                    "description": plan.get("understood") or "", "owner_name": row.get("owner_name") or "",
+                    "description": director.describe(plan, state.get("prefs") or {}),   # what it does, not "You want..."
+                    "owner_name": row.get("owner_name") or "",
                     "samples": plan.get("sample_questions") or []})
     return out
 

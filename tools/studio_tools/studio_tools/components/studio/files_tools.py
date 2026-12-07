@@ -17,7 +17,8 @@ class SaveDataComponent(Component):
     tool_spec = SAVE_DATA
 
     inputs = [
-        DropdownInput(name="format", display_name="Format", options=list(files.DATA_FORMATS), value="sqlite", tool_mode=True),
+        DropdownInput(name="format", display_name="Format", options=list(files.DATA_FORMATS), value="sqlite", tool_mode=True,
+                      info="File type: use exactly the one the person asked for (sqlite, csv, xlsx, json or parquet)."),
         NestedDictInput(name="data", display_name="Data", tool_mode=True, required=True, value={},
                         info='{"rows": [{...}, ...]} for one table, or {"tables": {"name": [{...}], ...}}.'),
         MessageTextInput(name="filename", display_name="File name", tool_mode=True, value="data",
@@ -40,7 +41,8 @@ class FilesBundleComponent(Component):
     inputs = [
         MessageTextInput(name="files", display_name="Files", tool_mode=True, required=True,
                          info="Names of your files to put in the bundle, separated by commas."),
-        DropdownInput(name="format", display_name="Format", options=list(files.ARCHIVE_FORMATS), value="zip", tool_mode=True),
+        DropdownInput(name="format", display_name="Format", options=list(files.ARCHIVE_FORMATS), value="zip", tool_mode=True,
+                      info="Archive type: use exactly the one the person asked for (e.g. 7z); zip only when none was named."),
         MessageTextInput(name="filename", display_name="File name", tool_mode=True, value="bundle"),
     ]
     outputs = [Output(display_name="Result", name="result", method="bundle_files")]

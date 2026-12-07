@@ -11,7 +11,7 @@ export type ToolRequest = { id: string; tool_id: string; status: "draft" | "appr
   spec: { name: string; base_url: string; operations: LearnedOp[]; requested_by: string; update_of?: string;
     test?: { at: string; passed: boolean; results: { id: string; summary: string; ok: boolean | null; detail: string }[] } } };
 export type ToolsView = { connected: { id: string; kind?: "system" | "code"; managed?: boolean; base_url?: string; purpose?: string; risk_level?: string; name: string; test_system: boolean; built_in: boolean; reads: string[]; changes: string[];
-  version: number | null; used_by: { id: string; name: string }[]; sign_in: { account: string; saved: boolean } | null }[]; requests: ToolRequest[]; can_approve: boolean };
+  version: number | null; used_by: { id: string; name: string }[]; sign_in: { account: string; saved: boolean; personal?: boolean; mine?: string | null } | null }[]; requests: ToolRequest[]; can_approve: boolean };
 export type HealthItem = { group: "models" | "systems" | "channels" | "app" | "engine"; name: string; ok: boolean | null; detail: string; ms: number; test_system?: boolean };
 export type Health = { checked_at: string; ok: boolean; problems: number; items: HealthItem[] };
 export type FileRow = { name: string; bytes: number; format: string; modified_at: string };
@@ -32,7 +32,7 @@ export type Dashboard = { needs_attention: number; agents: number; runs_7d: numb
 const BASE = "/api/studio/v1";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public info: Record<string, unknown> = {}) {
     super(message);
   }
 }
@@ -50,20 +50,24 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (!r.ok) {
     let detail = r.statusText;
+    let info: Record<string, unknown> = {};
     try {
       const j = await r.json();
       detail = typeof j.detail === "string" ? j.detail
         : typeof j.detail?.text === "string" ? j.detail.text : JSON.stringify(j.detail);
+      if (j.detail && typeof j.detail === "object") info = j.detail;
     } catch {
       /* keep statusText */
     }
-    throw new ApiError(r.status, detail);
+    throw new ApiError(r.status, detail, info);
   }
   return (r.status === 204 ? undefined : await r.json()) as T;
 }
 
 export const api = {
   me: () => call<Me>("GET", "/me"),
+  alertAddress: (id: string) => call<{ ready: boolean; url: string | null }>("GET", `/agents/${id}/alerts`),
+  newAlertKey: (id: string) => call<{ ready: boolean; url: string | null }>("POST", `/agents/${id}/alerts/key`),
   dashboard: () => call<Dashboard>("GET", "/dashboard"),
   agents: () => call<Agent[]>("GET", "/agents"),
   agent: (id: string) => call<Agent>("GET", `/agents/${id}`),
@@ -121,6 +125,8 @@ export const api = {
   decideTool: (id: string, decision: "approve" | "reject", force = false) => call<ToolRequest>("POST", `/tools/requests/${id}/${decision}${force ? "?force=true" : ""}`),
   trySignIn: (body: { base_url: string; login_path: string; account: string; password: string; trust_cert?: boolean }) =>
     call<{ ok: boolean; detail: string }>("POST", "/tools/sign-in/try", body),
+  saveMySignIn: (tool: string, account: string, password: string) => call<{ ok: boolean; detail: string }>("POST", `/tools/${tool}/my-sign-in`, { account, password }),
+  setPersonal: (tool: string, required: boolean) => call<{ personal: boolean }>("POST", `/tools/${tool}/personal`, { required }),
   saveSignIn: (tool: string, account: string, password: string) =>
     call<{ ok: boolean; detail: string }>("POST", `/tools/${tool}/sign-in`, { account, password }),
   checkSignIn: (tool: string) => call<{ ok: boolean; detail: string; account: string }>("POST", `/tools/${tool}/sign-in/check`),

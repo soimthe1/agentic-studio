@@ -46,6 +46,7 @@ DETAIL = {"short": "Answer briefly: the outcome first, then at most three key po
                   'object with the same fields]}. Other systems read this answer, so keep exactly this shape.'}
 EFFORT = {"quick": 2, "normal": 4, "deep": 8}   # tool calls allowed in one run (limits per run)
 STATUS_PROBLEM = "STATUS: PROBLEM"
+ACTION_MARK = "ACTION FOR APPROVAL"   # an answer proposing a change ends with it; only those wait for a person
 PROBLEM = ("What counts as a problem: any state other than healthy/ok/running (degraded, warning, critical, down, "
            "failed, not synchronizing), any open incident, unacknowledged alert or open finding of warning or worse. "
            "Check every item the tools return before you decide; never call something healthy that a tool reported "
@@ -114,7 +115,11 @@ def instructions(plan: dict, prefs: dict, tool_names: list[str], briefs: list[st
     parts = [BASE, plan.get("instructions", "").strip(), DETAIL.get(prefs["detail"], ""), NOTIFY.get(prefs["notify"], "")]
     if prefs["acts"] == "with_approval":
         parts.append("You do not change any system yourself: propose the exact action (which system, which target, "
-                     "what to do and why) and wait for a person to approve it.")
+                     "what to do and why) and wait for a person to approve it. When your answer proposes a change, end "
+                     f"it with one final line: '{ACTION_MARK}'. Propose a change only when the message you are answering asks "
+                     "for one (e.g. 'solve it', 'fix X') or your goal says to make it without asking (e.g. 'restart it "
+                     "if it is down'). When it only reports, including a report with suggested actions for the person "
+                     "to choose from later, do not write that line: it goes straight to the person.")
     if prefs.get("corrections"):
         parts.append("People who use you corrected earlier answers. Always follow these corrections:\n- "
                      + "\n- ".join(prefs["corrections"]))
@@ -203,6 +208,8 @@ def build(plan: dict, prefs: dict, my_agents: dict[str, str] | None = None, know
             notify_params = {"channel": chan, "allowed_channels": chan, "approved": True, "dry_run": False,
                              "subject": f"{_brand_name()} - {prefs['name']}", "severity": "warning" if prefs["notify"] == "problems" else "info"}
             continue
+        if prefs.get("owner") and str(cap["tool"]["component"]).startswith("ext:studio:App"):
+            params = {**params, "acting_user": prefs["owner"]}   # the agent acts as its owner (their own sign-in, when saved)
         sid = step(f"tool-{cid}", cap["tool"]["component"], params, x=-420, y=260 + 150 * i)
         names.append(cap["label"].lower())
         if "app" in template_fields:
@@ -262,7 +269,10 @@ def build(plan: dict, prefs: dict, my_agents: dict[str, str] | None = None, know
     # Limits per run (the person's choice, default normal). A 32k-token model fills up after ~6
     # tool results, so even "deep" stops in time and answers with what it has.
     uses = EFFORT.get(prefs.get("effort") or "normal", 4)
-    agent_params["max_iterations"] = uses + 2
+    if (prefs.get("effort") or "normal") == "normal":   # the default: size it to the work - about 2 calls per real ability
+        work = [c for c in prefs.get("capabilities") or [] if c not in ("date", "calculate", "notify")]   # plus a spare look
+        uses = max(uses, min(EFFORT["deep"], 2 * len(work) + 2))   # (results are capped at ~3k tokens)
+    agent_params["max_iterations"] = uses + 4   # told {uses}; the hard stop leaves room to still write its answer (not more: context fills up)
     agent_params["system_prompt"] = system + (f"\n\nYou may use your tools at most {uses} times in this run: start with "
                                               "summaries, ask only for what you need, never fetch the same thing "
                                               "twice, then answer with what you have.")
@@ -275,13 +285,23 @@ def build(plan: dict, prefs: dict, my_agents: dict[str, str] | None = None, know
     if write_tools:
         # The proposal passes through a plain-text step: a resumed run then restores it from the checkpoint instead
         # of re-running the agent (Langflow 1.13.2 re-runs an Agent that feeds a HumanInput directly).
+        # Only an answer that proposes a change waits for a person; a report (e.g. the daily list) goes straight out.
+        gate = step("needs-approval", ROUTER, {"match_text": ACTION_MARK, "operator": "contains", "case_sensitive": False}, x=-280, y=0)
+        link(agent, "response", gate, "input_text")
+        for case in ("true_case_message", "false_case_message"):   # pass the whole message on: its tool trail is the run's evidence
+            link(agent, "response", gate, case)
+        answer = step("answer", result_component, {}, x=-150, y=160)
+        link(gate, "false_result", answer, "input_value")
         proposal = step("proposal", "CombineText", {"delimiter": "", "text2": ""}, x=-150, y=0)
-        link(agent, "response", proposal, "text1")
+        link(gate, "true_result", proposal, "text1")
         approval = step("approval", APPROVAL, {"decisions": ["Approve", "Reject"]}, x=0, y=0)
         link(proposal, "combined_text", approval, "prompt")
-        executor = step("executor", AGENT, {"system_prompt": (
+        # The executor sees ONLY the approved text (no chat history: n_messages=0). The engine still builds it when a
+        # person rejects (its model and tools stay connected), so it must have nothing to act on but that text.
+        executor = step("executor", AGENT, {"n_messages": 0, "system_prompt": (
             "A person approved the action below. Carry out exactly that action with your tools, once, then report "
-            "the result. If the approved text does not name a clear action, do nothing and say why.\n\nAvailable: "
+            "the result. If the text below is empty or does not name a clear action, do nothing: change nothing and "
+            "answer 'Nothing was approved.'\n\nAvailable: "
             + " | ".join(write_briefs))}, x=400, y=-120)
         link(brain, "model_output", executor, "model")
         link(approval, "branch_approve", executor, "input_value")

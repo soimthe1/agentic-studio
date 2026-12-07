@@ -20,7 +20,7 @@ from .config import load_config
 from .errors import ConfigError, NotAllowed
 
 DEFAULT_ROOT = "/data/files"
-DATA_FORMATS = ("sqlite", "csv", "xlsx", "json")
+DATA_FORMATS = ("sqlite", "csv", "xlsx", "json", "parquet")
 ARCHIVE_FORMATS = ("zip", "7z")
 _SAFE = re.compile(r"[^A-Za-z0-9._ -]+")
 
@@ -110,6 +110,15 @@ def save_dataset(owner: Any, data: Any, fmt: str, name: str | None, max_rows: in
         w.writeheader()
         w.writerows({k: _cell(v) for k, v in r.items()} for r in rows)
         path.write_text(buf.getvalue(), encoding="utf-8-sig")
+    elif fmt == "parquet":
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        if len(tables) > 1:
+            raise NotAllowed("parquet holds one table; save each table as its own file, or use sqlite for several")
+        rows = next(iter(tables.values()))
+        cols = _columns(rows)
+        pq.write_table(pa.table({c: [_cell(r.get(c)) for r in rows] for c in cols}), path)
     elif fmt == "xlsx":
         from openpyxl import Workbook
 

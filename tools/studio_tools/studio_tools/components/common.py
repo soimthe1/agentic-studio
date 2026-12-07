@@ -48,3 +48,23 @@ def to_data(component: Any, envelope: dict[str, Any]) -> Data:
         status = f"{data['status']}"
     component.status = status
     return Data(data=envelope)
+
+
+_seen: dict[str, None] = {}   # (run, call) keys of recent tool calls; insertion-ordered, the oldest dropped first
+
+
+def repeated(component: Any, *call: Any) -> bool:
+    """True when this exact call was already made in this run (same run id and arguments)."""
+    import json as _json
+
+    graph = getattr(component, "graph", None)
+    run = str(getattr(graph, "run_id", "") or getattr(graph, "session_id", "") or "")
+    if not run:
+        return False
+    key = run + "|" + _json.dumps(call, sort_keys=True, default=str)
+    if key in _seen:
+        return True
+    _seen[key] = None
+    while len(_seen) > 2000:
+        _seen.pop(next(iter(_seen)))
+    return False

@@ -1,14 +1,15 @@
-import { Trash2 } from "lucide-react";
+import { Boxes, Plug, Plus, Radar, Search, Trash2, Wand2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, when, type Discovered, type Learned, type LearnedOp } from "../api";
+import { api, type ApiError, when, type Discovered, type Learned, type LearnedOp } from "../api";
 import { Icon } from "../components/Icon";
 import { Empty, Failed, Loading } from "../components/Status";
 import { useLoad } from "../components/useLoad";
 import { Topbar } from "../components/Topbar";
 import { CodeReview, Libraries } from "../components/CodeTools";
 import { McpServers } from "../components/McpServers";
+import { OpPicker } from "../components/OpPicker";
 
 /** Reusable tools: systems Agent Studio can use, requests for new ones, and connecting a new system from its contract. */
 export function Tools() {
@@ -44,6 +45,14 @@ export function Tools() {
     try { setFound((await api.discover()).systems); } catch (e) { setMsg((e as Error).message); } finally { setLooking(false); }
   }
   const [busy, setBusy] = useState<string | null>(null);
+  const [writing, setWriting] = useState(params.get("write") === "1");
+  const [adding, setAdding] = useState(false);
+  const [sysQ, setSysQ] = useState("");
+  const [sysKind, setSysKind] = useState<"all" | "system" | "code" | "built_in">("all");
+  type Sys = NonNullable<typeof list.data>["connected"][number];
+  const kindOf = (c: Sys) => c.built_in ? "built_in" : c.kind === "code" ? "code" : "system";
+  const shownSys = (list.data?.connected ?? []).filter((c) => (sysKind === "all" || kindOf(c) === sysKind)
+    && `${c.name} ${c.id} ${c.purpose ?? ""}`.toLowerCase().includes(sysQ.toLowerCase().trim()));
 
   const [msg, setMsg] = useState("");
   const [ideas, setIdeas] = useState<{ tool: string; list: { kind: string; text: string }[] } | null>(null);
@@ -64,48 +73,12 @@ export function Tools() {
     try { await api.testTool(id); list.reload(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(null); }
   }
 
-  return (
-    <>
-      <Topbar title={<>{t("tools.title")}<small className="tech">{t("tech.tools")}</small></>} subtitle={t("tools.intro")}>
-        <button className="btn" disabled={looking} onClick={discover} title={t("tools.discoverHint")}>{looking ? t("tools.discovering") : t("tools.discover")}</button>
-        {!mcpOpen && <button className="btn" onClick={() => setMcpOpen(true)}>{t("mcps.open")}<small className="tech">MCP</small></button>}
-        {!open && <button className="btn primary" onClick={() => { setStart(""); setOpen(true); }}>{t("tools.connect")}</button>}
-      </Topbar>
-      {found && (
-        <section className="card discover" style={{ marginBottom: 24 }}>
-          <h2>{t("tools.discovered")}</h2>
-          <p className="help">{t("tools.discoverHow")}</p>
-          {found.length === 0 && <Empty title={t("tools.discoverNoneTitle")} text={t("tools.discoverNoneText")} />}
-          <div className="list">
-            {found.map((d) => (
-              <div className="row" key={d.address}>
-                <span className="chip"><Icon name={d.found ? "catalog" : "database"} /></span>
-                <span className="txt">
-                  <b>{d.found ? d.title : d.address}</b>
-                  <small>{d.found ? `${d.address} · ${t("tools.reads", { n: d.reads })} · ${t("tools.changes", { n: d.changes })}` : d.detail}</small>
-                </span>
-                {d.found && (d.connected?.length
-                  ? <span className="badge ok">{t("tools.alreadyConnected", { id: d.connected.join(", ") })}</span>
-                  : <button className="btn primary" onClick={() => { setStart(d.address); setOpen(true); }}>{t("tools.makeTool")}</button>)}
-                {!d.found && <span className="badge">{t("tools.noContract")}</span>}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-      <McpServers canConnect={!!list.data?.can_approve} open={mcpOpen} onClose={() => setMcpOpen(false)} />
-      {open && <Connect key={start + (changing?.id ?? "")} start={start} need={need} updateOf={changing?.id} keepName={changing?.name} preselect={changing?.ops}
-        onDone={() => { setOpen(false); setChanging(null); list.reload(); }} back={back} />}
-      {msg && <p className="notice err" role="alert">{msg}</p>}
-      {list.loading && <Loading />}
-      {list.error && <Failed message={list.error} retry={list.reload} />}
-      {list.data && (
-        <>
-          {list.data.requests.length > 0 && (
-            <section className="card" style={{ marginBottom: 24 }}>
-              <h2>{t("tools.requests")}</h2>
+  const reqBlock = (waiting: boolean) => {
+            const rows = list.data!.requests.filter((r) => (r.status === "draft") === waiting);
+            if (!rows.length) return null;
+            const body = (
               <div className="list">
-                {list.data.requests.map((r) => (
+                {rows.map((r) => (
                   <div className="row" key={r.id}>
                     <span className="chip"><Icon name="tools" /></span>
                     <span className="txt">
@@ -134,14 +107,90 @@ export function Tools() {
                   </div>
                 ))}
               </div>
-            </section>
-          )}
-          <Libraries canInstall={list.data.can_approve} />
+            );
+            return waiting
+              ? <section key="waiting" className="card" style={{ marginBottom: 24 }}><h2>{t("tools.waiting")} <small>{rows.length}</small></h2>{body}</section>
+              : <details key="history" className="card tool-history"><summary><h2>{t("tools.history")} <small>{rows.length}</small></h2></summary>{body}</details>;
+  };
+
+  return (
+    <>
+      <Topbar title={<>{t("tools.title")}<small className="tech">{t("tech.tools")}</small></>} subtitle={t("tools.intro")}>
+        <button className="btn primary" aria-expanded={adding} onClick={() => setAdding(!adding)}><Plus size={16} aria-hidden="true" />{t("tools.add")}</button>
+      </Topbar>
+      {adding && (
+        <section className="card add-tool" aria-label={t("tools.add")}>
+          <h2>{t("tools.addTitle")}</h2>
+          <div className="add-grid">
+            {([
+              ["connect", Plug, () => { setStart(""); setOpen(true); }],
+              ["discover", Radar, () => void discover()],
+              ["write", Wand2, () => setWriting(true)],
+              ["mcp", Boxes, () => setMcpOpen(true)],
+            ] as const).map(([k, Ico, go]) => (
+              <button key={k} type="button" className="add-option" disabled={k === "discover" && looking} onClick={() => { setAdding(false); go(); }}>
+                <Ico size={22} aria-hidden="true" />
+                <b>{t(`tools.addWays.${k}.title`)}</b>
+                <small>{k === "discover" && looking ? t("tools.discovering") : t(`tools.addWays.${k}.text`)}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {writing && <WriteTool need={need} onDone={() => { setWriting(false); list.reload(); }} />}
+      {found && (
+        <section className="card discover" style={{ marginBottom: 24 }}>
+          <h2>{t("tools.discovered")}</h2>
+          <p className="help">{t("tools.discoverHow")}</p>
+          {found.length === 0 && <Empty title={t("tools.discoverNoneTitle")} text={t("tools.discoverNoneText")} />}
+          <div className="list">
+            {found.map((d) => (
+              <div className="row" key={d.address}>
+                <span className="chip"><Icon name={d.found ? "catalog" : "database"} /></span>
+                <span className="txt">
+                  <b>{d.found ? d.title : d.address}</b>
+                  <small>{d.found ? `${d.address} · ${t("tools.reads", { n: d.reads })} · ${t("tools.changes", { n: d.changes })}` : d.detail}</small>
+                </span>
+                {d.found && (d.connected?.length
+                  ? <span className="badge ok">{t("tools.alreadyConnected", { id: d.connected.join(", ") })}</span>
+                  : <button className="btn primary" onClick={() => { setStart(d.address); setOpen(true); }}>{t("tools.makeTool")}</button>)}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      <McpServers canConnect={!!list.data?.can_approve} open={mcpOpen} onClose={() => setMcpOpen(false)} />
+      {open && <Connect key={start + (changing?.id ?? "")} start={start} need={need} updateOf={changing?.id} keepName={changing?.name} preselect={changing?.ops}
+        onDone={() => { setOpen(false); setChanging(null); list.reload(); }} back={back} />}
+      {msg && <p className="notice err" role="alert">{msg}</p>}
+      {list.loading && <Loading />}
+      {list.error && <Failed message={list.error} retry={list.reload} />}
+      {list.data && (
+        <>
+          {reqBlock(true)}
           <section className="card">
-            <h2>{t("tools.connected")}</h2>
+            <div className="sys-head">
+              <h2>{t("tools.connected")} <small>{list.data.connected.length}</small></h2>
+              {list.data.connected.length > 6 && (
+                <div className="op-bar">
+                  <label className="op-search">
+                    <Search size={16} aria-hidden="true" />
+                    <input className="input" type="search" value={sysQ} onChange={(e) => setSysQ(e.target.value)} placeholder={t("tools.searchSystems")} aria-label={t("tools.searchSystems")} />
+                  </label>
+                  <div className="seg" role="group" aria-label={t("ops.show")}>
+                    {(["all", "system", "code", "built_in"] as const).map((k) => (
+                      <button key={k} type="button" className={sysKind === k ? "active" : ""} aria-pressed={sysKind === k} onClick={() => setSysKind(k)}>
+                        {t(`tools.kind.${k}`)} <small>{list.data!.connected.filter((c) => kindOf(c) === k || k === "all").length}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
             {list.data.connected.length === 0 && <Empty title={t("tools.noneTitle")} text={t("tools.noneText")} />}
+            {list.data.connected.length > 0 && shownSys.length === 0 && <p className="op-empty">{t("ops.noMatch", { q: sysQ })}</p>}
             <div className="sys-grid">
-              {list.data.connected.map((c) => (
+              {shownSys.map((c) => (
                 <article className="sys-tile" key={c.id}>
                   <header>
                     <span className="chip"><Icon name="database" /></span>
@@ -157,6 +206,7 @@ export function Tools() {
                   <small>{c.kind === "code" ? `${t("code.writtenByAi")} · ` : ""}{c.built_in ? t("tools.builtIn") : `${t("tools.reads", { n: c.reads.length })} · ${t("tools.changes", { n: c.changes.length })}`}{c.version ? ` · v${c.version}` : ""}{c.risk_level ? ` · ${t(`code.risk.${c.risk_level}`)}` : ""}</small>
                   <small dir="auto">{c.used_by.length ? t("tools.usedBy", { list: c.used_by.map((a) => a.name).join(", ") }) : t("tools.unused")}</small>
                   {c.sign_in && <SignIn tool={c.id} state={c.sign_in} onSaved={list.reload} />}
+                  {c.sign_in && <MySignIn tool={c.id} state={c.sign_in} admin={!!list.data!.can_approve && !!c.managed} onSaved={list.reload} />}
                   {ideas?.tool === c.id && (
                     <div className="ideas">
                       <p className="help">{ideas.list.length ? t("tools.ideasLead", { name: c.name }) : t("tools.noIdeas")}</p>
@@ -171,6 +221,8 @@ export function Tools() {
               ))}
             </div>
           </section>
+          <Libraries canInstall={list.data.can_approve} />
+          {reqBlock(false)}
         </>
       )}
     </>
@@ -194,12 +246,14 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  const [canWrite, setCanWrite] = useState(false);   // no API description: the studio can write a tool for it
+  const [written, setWritten] = useState("");
 
   useEffect(() => { if (start) void read(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function read(e?: React.FormEvent) {
     e?.preventDefault();
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setCanWrite(false); setWritten("");
     try {
       const l = await api.learnTool(address, what, trust);
       setLearned(l);
@@ -208,6 +262,17 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
       setPicked(Object.fromEntries(l.operations.map((o) => [o.id, preselect ? preselect.includes(o.id) : o.matches_need])));
       if (keepName) setName(keepName);
       if (l.sign_in) setSignIn("ad_login");   // the system signs people in: ask for a user id and password here
+    } catch (err) {
+      setError((err as Error).message);
+      setCanWrite(Boolean((err as ApiError).info?.can_write));
+    } finally { setBusy(false); }
+  }
+
+  async function writeTool() {
+    setBusy(true); setError("");
+    try {
+      const out = await api.codeDraft(what || t("tools.useSystem"), t("tools.writeDetails", { address }));
+      setWritten(out.text); setCanWrite(false);
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
 
@@ -263,26 +328,19 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
         <div className="actions start"><button className="btn primary" disabled={busy || address.length < 8}>{busy && !learned ? t("tools.reading") : t("tools.read")}</button></div>
       </form>
       {error && <p className="notice err" role="alert">{error}</p>}
+      {canWrite && (
+        <div className="actions start"><button className="btn primary" disabled={busy} onClick={writeTool}>
+          {busy ? t("tools.writing") : t("tools.writeForIt")}</button></div>
+      )}
+      {written && <p className="notice" role="status">{written}</p>}
       {learned && (
         <>
           {learned.existing.length > 0 && (
             <p className="notice warn">{t("tools.existing", { list: learned.existing.map((x) => x.id).join(", ") })}</p>
           )}
           <p className="help">{t("tools.found", { title: learned.title, n: learned.operations.length })}</p>
-          {(["read", "change"] as const).map((kind) => group(kind).length > 0 && (
-            <fieldset key={kind}>
-              <legend>{t(kind === "read" ? "tools.readOps" : "tools.changeOps")}</legend>
-              <div className="caps">
-                {group(kind).map((o) => (
-                  <label key={o.id} className={`cap ${picked[o.id] ? "on" : ""}`}>
-                    <input type="checkbox" checked={!!picked[o.id]} onChange={() => setPicked({ ...picked, [o.id]: !picked[o.id] })} />
-                    <span><b>{o.summary}</b><small>{o.method} {o.path}</small></span>
-                    {kind === "change" && <em className="badge warn">{t("create2.changes")}</em>}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ))}
+          {group("change").length > 0 && <p className="help">{t("tools.changeOps")}</p>}
+          <OpPicker ops={learned.operations} picked={picked} setPicked={setPicked} />
           <div className="grid cols-2">
             <div className="field"><label htmlFor="tname">{t("tools.name")}</label>
               <input id="tname" className="input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></div>
@@ -312,6 +370,52 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
             <button className="btn primary" disabled={busy || !count || name.length < 2 || (signIn === "ad_login" && !signCheck?.ok)} onClick={request}>{t("tools.request", { n: count })}</button>
           </div>
         </>
+      )}
+    </section>
+  );
+}
+
+
+/** "Write a tool": describe what it must do in plain words; Agent Studio writes the Python, lists its risks, tries it
+ *  and puts it under "Waiting for a decision" for an administrator to read and approve. */
+function WriteTool({ need, onDone }: { need: string; onDone: () => void }) {
+  const { t } = useTranslation();
+  const [what, setWhat] = useState(need);
+  const [details, setDetails] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const [err, setErr] = useState("");
+  async function go(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr(""); setSaid("");
+    try { setSaid((await api.codeDraft(what.trim(), details.trim())).text); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <section className="card inner" style={{ marginBottom: 24 }}>
+      <h2>{t("code.writeTitle")}</h2>
+      <p className="help">{t("code.writeLead")}</p>
+      {said ? (
+        <>
+          <p className="notice info" role="status">{said}</p>
+          <div className="actions start"><button className="btn primary" onClick={onDone}>{t("code.writeReview")}</button></div>
+        </>
+      ) : (
+        <form onSubmit={go}>
+          <div className="field">
+            <label htmlFor="wt-need">{t("code.writeWhat")}</label>
+            <textarea id="wt-need" className="input" rows={3} value={what} onChange={(e) => setWhat(e.target.value)} placeholder={t("code.writeExample")} required minLength={3} />
+          </div>
+          <div className="field">
+            <label htmlFor="wt-details">{t("code.writeDetails")}</label>
+            <input id="wt-details" className="input" value={details} onChange={(e) => setDetails(e.target.value)} placeholder={t("code.writeDetailsHint")} />
+          </div>
+          {err && <p className="notice err" role="alert">{err}</p>}
+          <div className="actions start">
+            <button className="btn primary" disabled={busy || what.trim().length < 3}>{busy ? t("code.writing") : t("code.writeGo")}</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={onDone}>{t("mcps.cancel")}</button>
+            {busy && <small className="help">{t("code.writeWait")}</small>}
+          </div>
+        </form>
       )}
     </section>
   );
@@ -353,6 +457,45 @@ function SignIn({ tool, state, onSaved }: { tool: string; state: { account: stri
             onClick={() => run(async () => { const r = await api.saveSignIn(tool, account, password); setCheck(r); setPassword(""); setEdit(false); onSaved(); })}>
             {busy ? t("tools.checking") : t("tools.saveSignIn")}</button>
           {state.saved && <button className="btn ghost" onClick={() => setEdit(false)}>{t("mcps.cancel")}</button>}
+        </div>
+      )}
+      {err && <small className="help err" role="alert">{err}</small>}
+    </div>
+  );
+}
+
+
+/** The person's own sign-in to a system: agents they own then act as them there (their own rights, their own audit
+ *  trail in that system). An administrator can require it for everyone, so the shared account is never used. */
+function MySignIn({ tool, state, admin, onSaved }: { tool: string; state: { personal?: boolean; mine?: string | null }; admin: boolean; onSaved: () => void }) {
+  const { t } = useTranslation();
+  const [edit, setEdit] = useState(false);
+  const [account, setAccount] = useState(state.mine || "");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function save() {
+    setBusy(true); setErr("");
+    try { await api.saveMySignIn(tool, account, password); setPassword(""); setEdit(false); onSaved(); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="signin-box mine">
+      <span className={`badge ${state.mine ? "ok" : state.personal ? "warn" : ""}`}>
+        {state.mine ? t("tools.mine.saved", { account: state.mine }) : state.personal ? t("tools.mine.required") : t("tools.mine.none")}
+      </span>
+      {!edit && <button className="btn ghost" onClick={() => setEdit(true)}>{state.mine ? t("tools.mine.update") : t("tools.mine.add")}</button>}
+      {admin && (
+        <label className="toggle"><input type="checkbox" checked={!!state.personal}
+          onChange={async (e) => { try { await api.setPersonal(tool, e.target.checked); onSaved(); } catch (x) { setErr((x as Error).message); } }} />
+          {t("tools.mine.requireAll")}</label>
+      )}
+      {edit && (
+        <div className="signin-row">
+          <input className="input" dir="ltr" autoComplete="username" aria-label={t("tools.account")} placeholder={t("tools.account")} value={account} onChange={(e) => setAccount(e.target.value)} />
+          <input className="input" type="password" autoComplete="current-password" aria-label={t("tools.password")} placeholder={t("tools.password")} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <button className="btn primary" disabled={busy || !account || !password} onClick={save}>{busy ? t("tools.checking") : t("tools.saveSignIn")}</button>
+          <button className="btn ghost" onClick={() => setEdit(false)}>{t("mcps.cancel")}</button>
         </div>
       )}
       {err && <small className="help err" role="alert">{err}</small>}

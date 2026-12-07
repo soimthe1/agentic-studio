@@ -24,6 +24,13 @@ contracts_dir: /data/contracts   # systems learned and approved in Agent Studio 
 files:
   root: /data/files              # each person's files: <root>/<owner id>/ - the Agent Studio app reads the same folder
 
+places:                          # shared folders agents may use: each sub-folder of root is one (by its name)
+  root: /data/places             # inside the engine; the host folder is STUDIO_PLACES_DIR (default ./data/places)
+  writable: []                   # folders agents may write without asking (e.g. an outbox); others: approval per write
+
+code_tools:
+  max_timeout_s: 3600            # longest one call of a tool written by AI may run (a tool asks with TIMEOUT = <s>)
+
 web:                             # agents' internet access, per deployment. Air-gapped: keep false.
   enabled: false
   allow_domains: []              # empty = any public site; otherwise only these (and their subdomains)

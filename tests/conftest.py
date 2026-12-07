@@ -122,7 +122,15 @@ def _test_world():
     settings.load()
     systems = capabilities.contracts_dir() / "test_systems.yaml"
     systems.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "tests" / "mocks" / "test_systems.yaml", systems)
+    remote = os.environ.get("STUDIO_TEST_SSH")   # stack on another host: "<ssh options> user@host:<contracts dir>"
+    if remote:
+        import subprocess
+        opts, _, where = remote.rpartition(" ")
+        host, _, folder = where.partition(":")
+        subprocess.run(["scp", *opts.split(), str(ROOT / "tests" / "mocks" / "test_systems.yaml"), f"{host}:{folder}/test_systems.yaml"],
+                       check=True, capture_output=True)
+    else:
+        shutil.copyfile(ROOT / "tests" / "mocks" / "test_systems.yaml", systems)
     started = datetime.now(timezone.utc)
     before: set[str] | None = None
     try:
@@ -133,7 +141,10 @@ def _test_world():
     try:
         yield
     finally:
-        systems.unlink(missing_ok=True)
+        if remote:
+            subprocess.run(["ssh", *opts.split(), host, f"rm -f {folder}/test_systems.yaml"], capture_output=True)
+        else:
+            systems.unlink(missing_ok=True)
         if before is not None:
             _tidy(before, started)
 

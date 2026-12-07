@@ -92,6 +92,13 @@ def test_write_action_always_waits_for_a_person(app, made, mock):
     assert mock.get("/remediation/api/v1/actions").json() == [], "nothing may change before approval"
     waiting = [a for a in app.get(V1 + "/approvals").json() if a["agent_id"] == agent["id"]]
     assert waiting
+    # rejected: the paused run ends and nothing reaches the system (the executor must not run at all)
+    app.post(f"{V1}/approvals/{waiting[0]['id']}", json={"agent_id": agent["id"], "decision": "reject"}, timeout=900)
+    assert mock.get("/remediation/api/v1/actions").json() == [], "a rejected action ran"
+    assert not [a for a in app.get(V1 + "/approvals").json() if a["id"] == waiting[0]["id"]], "a rejected approval still waits"
+    run = app.post(f"{V1}/agents/{agent['id']}/run", json={"message": "Check WEB02 now and restart its IIS service if it is unhealthy."}, timeout=900).json()
+    assert run.get("status") == "waiting_approval", run
+    waiting = [a for a in app.get(V1 + "/approvals").json() if a["agent_id"] == agent["id"]]
     out = app.post(f"{V1}/approvals/{waiting[0]['id']}", json={"agent_id": agent["id"], "decision": "approve"}, timeout=900).json()
     assert out["status"] == "done", out
     actions = mock.get("/remediation/api/v1/actions").json()

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, type Me } from "./api";
 import { Sidebar } from "./components/Sidebar";
-import { Failed, Loading } from "./components/Status";
+import { Failed, Loading, PageGuard } from "./components/Status";
 import { useLoad } from "./components/useLoad";
 import { AgentRun } from "./pages/AgentRun";
 import { Agents } from "./pages/Agents";
@@ -74,6 +74,7 @@ export default function App() {
       <div className={`shell${embed ? " embed" : ""}`}>
         {!embed && <Sidebar me={me.data} />}
         <main className="main">
+          <PageGuard resetKey={loc.pathname}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/agents" element={<Agents />} />
@@ -95,6 +96,7 @@ export default function App() {
             <Route path="/settings" element={<Settings onChange={() => rerender((n) => n + 1)} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </PageGuard>
         </main>
       </div>
     </MeContext.Provider>

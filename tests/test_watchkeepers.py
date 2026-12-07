@@ -137,3 +137,10 @@ def test_missed_goal_becomes_a_suggestion_for_the_owner():
     assert goals.suggestion(["The total of failed jobs.", "", "Which server"]) == \
         "Always make sure your answer covers: The total of failed jobs; Which server."
     assert goals.suggestion([]) == ""
+
+
+def test_waiting_approval_is_announced_in_plain_words():
+    from agent_studio.watch import failures
+    text = failures.approval_message("WEB02 healer", "Restart W3SVC on WEB02 because PortalPool keeps recycling. " * 20)
+    assert "waiting for a person's approval" in text and "WEB02 healer" in text
+    assert len(text) < 600 and "Approvals" in text   # short enough for a chat line; points to where to decide

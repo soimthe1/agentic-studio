@@ -3,11 +3,13 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { useMe } from "../App";
 import { designApi } from "../designApi";
 import { Failed, Loading } from "../components/Status";
 import { useLoad } from "../components/useLoad";
 import { Topbar } from "../components/Topbar";
 import { AgentQuality } from "../components/AgentQuality";
+import { AlertAddress } from "../components/AlertAddress";
 import { Rich } from "../components/Rich";
 
 type Line = { who: "user" | "agent"; text: string; error?: boolean; approval?: boolean; rated?: "good" | "bad" | "fixing" };
@@ -17,6 +19,7 @@ export function AgentRun() {
   const { id = "" } = useParams();
   const { t } = useTranslation();
   const agent = useLoad(() => api.agent(id), [id]);
+  const me = useMe();
   const memory = useLoad(() => api.memory(id), [id]);
   useEffect(() => {   // an agent that remembers: show what was said before and continue that conversation
     if (!memory.data?.remembers) return;
@@ -129,7 +132,10 @@ export function AgentRun() {
           <button className="btn primary" type="submit" disabled={busy || !text.trim()}>{busy ? t("run.sending") : t("run.send")}</button>
         </form>
       </section>
-      <AgentQuality agentId={id} />
+      <div className="run-side">
+        <AlertAddress agentId={id} canChange={me?.role === "builder" || me?.role === "admin"} />
+        <AgentQuality agentId={id} />
+      </div>
       </div>
     </>
   );

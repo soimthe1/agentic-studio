@@ -12,7 +12,7 @@ import mimetypes
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 
-from agent_studio import accounts, activity, api, auth, brand, codetools, designs, mcp, health, lifecycle, quality, settings, setup, sharing, skills, tools
+from agent_studio import accounts, activity, alerts, api, auth, brand, codetools, designs, mcp, health, lifecycle, quality, settings, setup, sharing, skills, tools
 
 # Windows hosts can map .js to text/plain in the registry; browsers then refuse the web app's modules.
 for _type, _ext in (("text/javascript", ".js"), ("text/javascript", ".mjs"), ("text/css", ".css"),
@@ -35,6 +35,7 @@ app.include_router(activity.router)
 app.include_router(brand.router)
 app.include_router(mcp.router)
 app.include_router(health.router)
+app.include_router(alerts.router)      # before lifecycle: /agents/{id}/alerts
 app.include_router(sharing.router)     # before lifecycle: its /agents/{id}/{action} would catch /share and /tests
 app.include_router(quality.router)
 app.include_router(lifecycle.router)

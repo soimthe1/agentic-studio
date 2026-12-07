@@ -21,7 +21,7 @@ export function Sidebar({ me }: { me: Me }) {
     const load = () => {
       api.approvals().then((a) => setWaiting(a.length)).catch(() => undefined);
       api.agents().then((a) => setRecent([...a].filter((x) => x.state !== "retired")
-        .sort((x, y) => (y.updated_at || "").localeCompare(x.updated_at || "")).slice(0, 4))).catch(() => undefined);
+        .sort((x, y) => (y.updated_at || "").localeCompare(x.updated_at || "")).slice(0, 3))).catch(() => undefined);
     };
     load();
     const id = window.setInterval(load, 60000);   // once a minute and when the tab comes back, not on every page
@@ -72,17 +72,6 @@ export function Sidebar({ me }: { me: Me }) {
             {link({ to: "/skills", key: "skills", icon: "catalog" })}
           </div>
         )}
-        {recent.length > 0 && (
-          <div className="side-group side-recents">
-            <div className="side-heading">{t("nav.recent")}</div>
-            {recent.map((a) => (
-              <NavLink key={a.id} to={`/agents/${a.id}/run`} title={a.name} className="side-recent">
-                <i className={`life-dot ${a.state ?? "built"}`} aria-label={t(`life.state.${a.state ?? "built"}`)} />
-                <span className="nav-label" dir="auto">{a.name}</span>
-              </NavLink>
-            ))}
-          </div>
-        )}
         <div className="side-group">
           <div className="side-heading">{t("nav.system")}</div>
           {link({ to: "/system", key: "health", icon: "trace" })}
@@ -94,6 +83,17 @@ export function Sidebar({ me }: { me: Me }) {
             </a>
           )}
         </div>
+        {recent.length > 0 && (
+          <div className="side-group side-recents">
+            <div className="side-heading">{t("nav.recent")}</div>
+            {recent.map((a) => (
+              <NavLink key={a.id} to={`/agents/${a.id}/run`} title={a.name} className="side-recent">
+                <i className={`life-dot ${a.state ?? "built"}`} aria-label={t(`life.state.${a.state ?? "built"}`)} />
+                <span className="nav-label" dir="auto">{a.name}</span>
+              </NavLink>
+            ))}
+          </div>
+        )}
       </nav>
       <button className="side-collapse" onClick={toggle} aria-expanded={!rail}>
         {rail ? <PanelLeftOpen aria-hidden="true" size={18} /> : <PanelLeftClose aria-hidden="true" size={18} />}

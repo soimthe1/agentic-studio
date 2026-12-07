@@ -103,11 +103,11 @@ BUNDLE_CHECK = ToolSpec(
 SAVE_DATA = ToolSpec(
     name="save_data",
     description=(
-        "Save rows of data as a file in the owner's files: sqlite (a database file), csv, xlsx (Excel) or json. "
+        "Save rows of data as a file in the owner's files: sqlite (a database file), csv, xlsx (Excel), json or parquet. "
         "data is {\"rows\": [{...}, ...]} for one table or {\"tables\": {\"name\": [{...}], ...}} for several. "
         "Returns the file name, which other tools (bundle, send) and people can use."),
     side_effects="write", timeout_s=120, retry="none", connection="files", approval_required=False,
-    inputs={"format": "sqlite | csv | xlsx | json", "data": "JSON object", "filename": "str? base name"},
+    inputs={"format": "sqlite | csv | xlsx | json | parquet", "data": "JSON object", "filename": "str? base name"},
     outputs={"data": "{status, file, format, bytes, tables}"},
 )
 

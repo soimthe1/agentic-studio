@@ -349,7 +349,7 @@ async def create_agent(design_id: str, request: Request, allow_duplicate: bool =
         prefs = {**prefs, "corrections": [f["correction"] for f in fixes][-20:]}
     try:
         known = {c["name"]: c for c in (status or {}).get("connections") or [] if c.get("kind") == "apps"}
-        built = director.build(plan, prefs, {a["id"]: a["name"] for a in agents}, known)
+        built = director.build(plan, {**prefs, "owner": me["username"]}, {a["id"]: a["name"] for a in agents}, known)
     except director.DirectorError as exc:
         raise HTTPException(422, str(exc)) from exc
     watch["build"] = buildcheck.check(built["definition"], prefs, built["left_out"])

@@ -4,7 +4,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.io import IntInput, MessageTextInput, NestedDictInput, Output
 from lfx.schema.data import Data
 
-from studio_tools.components.common import acting_user, flow_policy_inputs, to_data
+from studio_tools.components.common import acting_user, flow_policy_inputs, repeated, to_data
 from studio_tools.core import apps, envelope
 from studio_tools.core.catalog import APP_QUERY as SPEC
 from studio_tools.core.config import get_connection
@@ -37,6 +37,12 @@ class AppQueryComponent(Component):
         name, op, target = (self.app or "").strip(), (self.operation or "").strip(), (self.target or "").strip()
         name = scope_one(name, self.allowed_apps)
         user = acting_user(self)
+        if repeated(self, name, op, target, self.filters, self.limit):
+            # small models sometimes loop on one call until the run runs out of steps: the second identical call in a
+            # run is not fetched again; the agent is told to answer from what it already has
+            return to_data(self, {"ok": True, "data": {"same_as_before": True, "note": (
+                "You already made exactly this call in this run and its result has not changed. Do not call it again: "
+                "answer now from the results you already have (say what, if anything, is still missing).")}})
 
         def work():
             check_agent_scope(name, self.allowed_apps, "app")

@@ -123,6 +123,8 @@ def body_of(resp: httpx.Response) -> Any:
     except (json.JSONDecodeError, ValueError):
         data = resp.text[:MAX_RESPONSE_CHARS]
     if resp.status_code >= 400:
-        detail = data.get("detail") if isinstance(data, dict) else data
+        # FastAPI says why in "detail"; other systems use "message"/"errors": then the whole body is the reason, so the
+        # agent can correct its call (e.g. "cve_id and name are both required") instead of guessing.
+        detail = data["detail"] if isinstance(data, dict) and data.get("detail") else data
         raise UpstreamError(f"HTTP {resp.status_code}: {str(detail)[:500]}")
     return data

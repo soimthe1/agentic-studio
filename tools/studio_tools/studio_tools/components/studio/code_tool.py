@@ -15,7 +15,7 @@ from lfx.schema.data import Data
 from studio_tools.components.common import acting_user, flags, flow_policy_inputs, to_data
 from studio_tools.core import codetool, envelope, files, vault
 from studio_tools.core.catalog import CODE_TOOL as SPEC
-from studio_tools.core.config import get_connection, load_config
+from studio_tools.core.config import get_connection, load_config, places
 from studio_tools.core.errors import ConfigError, NotAllowed, UpstreamError
 from studio_tools.core.util import parse_json
 
@@ -69,7 +69,8 @@ class CodeToolComponent(Component):
             except Exception:  # noqa: BLE001 - a run without an owner simply has no files folder
                 own = ""
             out = codetool.run(code, op, args, secrets, timeout=float(manifest.get("timeout_s") or 60), python=sys.executable,
-                               user=acting_user(self) or "", files_dir=own)
+                               user=acting_user(self) or "", files_dir=own,
+                               places={n: p["path"] for n, p in places().items()})
             if not out.get("ok"):
                 raise UpstreamError(out.get("error") or "the tool failed")   # its message reaches the agent
             return {"status": "done", "operation": op, "result": out.get("result"), "truncated": bool(out.get("truncated"))}

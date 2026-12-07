@@ -45,14 +45,51 @@ def bounded(data: Any, limit: int | None = None) -> Any:
             text = json.dumps(small, ensure_ascii=False, default=str)
             if len(text) <= MAX_JSON_CHARS:
                 return small
+    items = out if isinstance(out, list) else out.get("items") if isinstance(out, dict) and isinstance(out.get("items"), list) else None
+    if len(text) > MAX_JSON_CHARS and items and all(isinstance(i, dict) for i in items):
+        # still too big: EVERY item, but only what names it - "how many" and "is X there" stay answerable
+        names = {"total_items": len(items), "note": "Every item is listed, shortened to the fields that name it.",
+                 "items": [_names_only(i) for i in items]}
+        text = json.dumps(names, ensure_ascii=False, default=str)
+        if len(text) <= MAX_JSON_CHARS:
+            return names
+        all_names = [next(iter(_names_only(i).values()), "") for i in items]
+        names = {**names, "note": "Every item is listed by its name only.", "items": all_names}
+        text = json.dumps(names, ensure_ascii=False, default=str)
+        if len(text) <= MAX_JSON_CHARS:
+            return names
+        keep = len(all_names)
+        while keep > 1 and len(json.dumps(all_names[:keep], ensure_ascii=False, default=str)) > MAX_JSON_CHARS - 400:
+            keep = int(keep * 0.85)
+        return {"total_items": len(items), "shown_items": keep, "items": all_names[:keep],
+                "note": f"Only the first {keep} of {len(items)} names fit. Say so in your answer; for one item, ask "
+                        "with a filter (its name) instead of fetching the whole list again."}
     if len(text) > MAX_JSON_CHARS:
         # the note steers the agent to ask for less, not to fetch the same big answer again
         return {"truncated": True, "shown_chars": MAX_JSON_CHARS, "total_chars": len(text),
+                **({"total_items": len(items)} if items else {}),
                 "note": "Only the first part is shown. Use what is shown - do not stop or fetch the same thing again - "
                         "and say in your answer that the list was longer. For exact totals use a summary operation, or "
                         "ask for fewer items next time (filters, a smaller limit).",
                 "preview": text[:MAX_JSON_CHARS]}
     return out
+
+
+PAGING = {"offset", "page", "page_number", "skip", "start", "cursor", "after", "before", "page_token"}
+NAME_FIELDS = ("name", "title", "label", "display_name", "full_name", "hostname", "database", "schema", "table",
+               "semantic_name", "type", "kind", "status", "state", "severity", "id")
+
+
+def _names_only(item: dict) -> dict:
+    """An item reduced to (at most three of) the fields that name it, texts kept short."""
+    out = {}
+    for k in NAME_FIELDS:
+        v = item.get(k)
+        if v not in (None, "", [], {}) and not isinstance(v, (dict, list)):
+            out[k] = v if not isinstance(v, str) or len(v) <= 60 else v[:60] + "…"
+        if len(out) == 3:
+            break
+    return out or {k: v for k, v in list(item.items())[:1]}
 
 
 def _compact(data: Any, level: int, depth: int = 0) -> Any:
@@ -144,15 +181,36 @@ def _endpoint(app: dict[str, Any], target: str | None) -> dict[str, Any]:
     return app
 
 
+def personal_key(base_env: str, user: str) -> str:
+    """Where one person's own sign-in to a system is kept: next to the system's password, per person."""
+    return f"{base_env}__{re.sub(r'[^A-Z0-9]', '_', user.upper())}"
+
+
+def personal_sign_in(holder: dict[str, Any], as_user: str | None) -> tuple[str | None, str | None]:
+    """(user id, password) the acting person saved for this system, or (None, None)."""
+    base = holder.get("password_env")
+    if not (as_user and base):
+        return None, None
+    password = secret({**holder, "password_env": personal_key(base, as_user)}, "password", optional=True)
+    account = secret({**holder, "user_env": personal_key(base, as_user) + "_USER"}, "user", optional=True)
+    return (account or as_user), password
+
+
 def _auth(conn: dict[str, Any], http: httpx.Client, as_user: str | None) -> dict[str, str]:
     auth = conn.get("auth") or {"type": "none"}
     kind = str(auth.get("type", "none")).lower()
     holder = {**auth, "_name": conn.get("_name")}
     headers: dict[str, str] = {}
-    if kind == "ad_login":  # directory sign-in -> token or session (the saved account)
+    if kind == "ad_login":  # directory sign-in -> token or session: the person's own account, else the saved one
         bare = {**conn, "auth": None}
+        username, password = personal_sign_in(holder, as_user)
+        if not password:
+            if str(auth.get("personal", "")).lower() == "required":
+                raise NotAllowed(f"'{conn.get('_name')}' uses each person's own sign-in, and "
+                                 f"{as_user or 'the agent owner'} has not saved one: sign in to it on the Systems page.")
+            username, password = auth.get("username"), secret(holder, "password")
         resp = H.request(bare, "POST", auth.get("login_path", "/api/v1/auth/login"), http=http,
-                         json_body={"username": auth.get("username"), "password": secret(holder, "password")})
+                         json_body={"username": username, "password": password})
         if resp.status_code in (401, 403):
             raise UpstreamError(f"sign-in to '{conn.get('_name')}' failed: the saved user id or password was refused. "
                                 "Update the password on the Tools page.")
@@ -227,6 +285,17 @@ def query(app: dict[str, Any], operation: str, *, target: str | None = None, fil
     method = str(op.get("method", "GET")).upper()
     if method != "GET" and not op.get("read"):
         raise NotAllowed(f"operation '{operation}' is not declared read-only")
+    if app.get("instances") and not (target or "").strip():
+        # one deployment per server and no server named: a read covers all of them (a check of "the SQL servers"
+        # must not quietly stop at the first one). One that fails is reported, the others still answer.
+        out: dict[str, Any] = {}
+        for name in sorted(app["instances"])[:10]:
+            try:
+                out[name] = query(app, operation, target=name, filters=filters, limit=limit, as_user=as_user, timeout_s=timeout_s)
+            except (NotAllowed, UpstreamError, ConfigError) as exc:
+                out[name] = {"error": str(exc)[:300]}
+        return {"by_instance": out, "note": "one result per server: cover every server in the answer (the same item on "
+                "two servers counts once per server)"}
     target = (target or "").strip() or None
     if target:
         segment(target, "target")
@@ -268,6 +337,16 @@ def query(app: dict[str, Any], operation: str, *, target: str | None = None, fil
     if tmode == "filter" and target and isinstance(data, list):
         needle = target.lower()  # the system has no filter for it: keep items that mention the target (best effort)
         data = [i for i in data if needle in json.dumps(i, default=str).lower()]
+    given = {k: v for k, v in (filters or {}).items() if v not in (None, "", [])}
+    used = {k: v for k, v in given.items() if k.lower() not in PAGING}
+    empty = isinstance(data, (list, dict)) and not (data.get("items") if isinstance(data, dict) and "items" in data else data)
+    if empty and any(k.lower() in PAGING for k in given):
+        # a page past the last one: the list has ended (asking again changes nothing)
+        return {"items": [], "note": "No more items: the previous page was the end of the list."}
+    if empty and used:
+        # an empty answer to a narrow question is not "there is nothing": say so, so the agent asks again more broadly
+        return {"items": [], "note": f"Nothing matched these filters {used}. Ask again without them (or with fewer) "
+                                     "before concluding there is nothing."}
     return bounded(data, limit)
 
 

@@ -57,4 +57,5 @@ services:
       - ./data/files:/data/files
       - ./data/contracts:/data/contracts   # approved system contracts (Tools page) -> engine tools
       - ./data/toolkit:/data/toolkit       # libraries people brought (air-gapped): wheels/ in, site/ installed
+      - ${STUDIO_PLACES_DIR:-./data/places}:/data/places    # shared folders agents may use (each sub-folder is one)
     ports: ["7860:7860"]

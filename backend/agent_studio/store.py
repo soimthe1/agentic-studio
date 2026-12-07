@@ -7,6 +7,8 @@ are private to their owner). Created on first use (idempotent).
 
 from __future__ import annotations
 
+import re
+
 import json
 import threading
 import uuid
@@ -339,7 +341,15 @@ def list_activity(q: str = "", limit: int = 200) -> list[dict]:
                              "ORDER BY at DESC LIMIT %s", (like, like, like, like, limit)).fetchall()
         else:
             rows = c.execute("SELECT * FROM activity ORDER BY at DESC LIMIT %s", (limit,)).fetchall()
-    return [{**dict(r), "at": r["at"].isoformat()} for r in rows]
+        ids = list({r["target"] for r in rows if UUID_RE.fullmatch(r["target"] or "")})
+        names = {str(n["agent_id"]): n["title"] for n in c.execute(
+            "SELECT DISTINCT ON (agent_id) agent_id, title FROM designs WHERE agent_id::text = ANY(%s) ORDER BY agent_id, updated_at DESC",
+            (ids,)).fetchall()} if ids else {}
+    # an agent's name instead of its id (an id stays when the agent and its draft are gone)
+    return [{**dict(r), "at": r["at"].isoformat(), "target": names.get(r["target"], r["target"])} for r in rows]
+
+
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 # ---------------------------------------------------------------- agent lifecycle (built -> live -> paused -> retired)

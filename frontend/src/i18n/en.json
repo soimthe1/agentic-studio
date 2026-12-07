@@ -84,7 +84,8 @@
       "met": "Last run did its job",
       "partly": "Last run partly did its job",
       "not_met": "Last run missed its goal"
-    }
+    },
+    "more": "More"
   },
   "create": {
     "name": "Name"
@@ -114,7 +115,7 @@
     "forgetConfirm": "Forget everything you said to this agent before? It cannot be undone."
   },
   "exec": {
-    "title": "Executions",
+    "title": "Runs",
     "messages": "Messages",
     "ok": "Completed",
     "error": "Error",
@@ -157,7 +158,7 @@
     "similar": "You already have a similar agent",
     "openIt": "Open it",
     "noTool": "No suitable tool for:",
-    "createTool": "Yes, create a tool",
+    "createTool": "Connect a system",
     "skip": "Continue without it",
     "questions": "A few questions",
     "answer": "Answer",
@@ -244,7 +245,12 @@
     "finding": "Looking at known systems…",
     "address": "The system's web address",
     "readIt": "Read it",
-    "nowConnected": "{{what}} is now connected. Use it for this agent."
+    "nowConnected": "{{what}} is now connected. Use it for this agent.",
+    "needsSystem": "This information lives in another system. Connect that system: let {{brand}} find it, or give its web address (Connect a system). If it publishes nothing, ask its owners for an API, or connect an MCP server that offers it.",
+    "addAbility": "Add an ability ({{n}} more)",
+    "searchAbilities": "Search abilities",
+    "noAbilities": "It uses no system yet: it answers from what it knows. Add an ability below if it needs one.",
+    "goneDraft": "This draft no longer exists (it was discarded or its agent was deleted). Describe the agent again below to start a new one."
   },
   "steps": {
     "title": "Steps",
@@ -392,7 +398,48 @@
     "changeAsk": "What should change in '{{name}}'? (in your own words)",
     "remove": "Remove",
     "removeConfirm": "Remove '{{name}}'? Agents can no longer use it. (It is kept in the history.)",
-    "removeAnyway": "Remove it anyway?"
+    "removeAnyway": "Remove it anyway?",
+    "searchSystems": "Search systems and tools",
+    "kind": {
+      "all": "All",
+      "system": "Systems",
+      "code": "Written by AI",
+      "built_in": "Built-in"
+    },
+    "waiting": "Waiting for a decision",
+    "history": "Past requests",
+    "add": "Add a tool",
+    "addTitle": "How do you want to add it?",
+    "addWays": {
+      "connect": {
+        "title": "Connect a system",
+        "text": "Give its web address. The AI reads what it offers and picks what your goal needs."
+      },
+      "discover": {
+        "title": "Find our systems",
+        "text": "Check the systems your administrator listed and see which ones publish what they can do."
+      },
+      "write": {
+        "title": "Write a tool",
+        "text": "Describe what it must do. The AI writes it in Python, shows the risks and tries it."
+      },
+      "mcp": {
+        "title": "Connect an MCP server",
+        "text": "Use the tools another MCP server already offers."
+      }
+    },
+    "mine": {
+      "saved": "Your agents act as you ({{account}})",
+      "required": "Everyone uses their own sign-in: add yours",
+      "none": "Your agents use the shared sign-in",
+      "add": "Use my own account",
+      "update": "Update my sign-in",
+      "requireAll": "Everyone must use their own account"
+    },
+    "writeForIt": "Write a tool for it",
+    "writing": "Writing and trying the tool…",
+    "useSystem": "Use this system",
+    "writeDetails": "The system is at {{address}}. It publishes no API description: use the well-known API of the product that answers there."
   },
   "top": {
     "search": "Search agents…",
@@ -597,7 +644,8 @@
     "steps": "Steps (one per line)",
     "format": "Answer format",
     "submit": "Send for approval",
-    "applied": "Follows your organisation's way: {{list}}"
+    "applied": "Follows your organisation's way: {{list}}",
+    "add": "Add a skill"
   },
   "tech": {
     "tools": "Tools",
@@ -758,7 +806,17 @@
     "saved": "{{name}} saved (encrypted).",
     "operation": "Operation",
     "args": "Arguments (JSON)",
-    "tryIt": "Try it"
+    "tryIt": "Try it",
+    "writeNew": "Write a tool",
+    "writeTitle": "Write a tool",
+    "writeLead": "Describe what the tool must do, in your own words. Agent Studio writes it in Python, lists its risks in plain words and tries it here. An administrator reads the code and approves it before any agent can use it.",
+    "writeWhat": "What should the tool do?",
+    "writeExample": "For example: read the mailbox ops@example.org and list unread mails from today with their subject and sender",
+    "writeDetails": "Details it needs (optional)",
+    "writeDetailsHint": "Server address, port, mailbox or share name. Passwords are asked for later and kept encrypted.",
+    "writeGo": "Write the tool",
+    "writeWait": "Writing and trying it: usually 1 to 3 minutes.",
+    "writeReview": "See it under Waiting for a decision"
   },
   "libs": {
     "title": "Libraries for tools written by AI",
@@ -812,5 +870,38 @@
     "added": "Added.",
     "changed": "Changed.",
     "removed": "Removed."
+  },
+  "ops": {
+    "search": "Search {{n}} operations: name or address",
+    "searchLabel": "Search operations",
+    "show": "Show",
+    "view": {
+      "picked": "Picked",
+      "read": "Reads",
+      "change": "Changes",
+      "all": "All"
+    },
+    "summary": "{{n}} of {{total}} picked. The AI ticked the ones your goal needs; add or remove any.",
+    "none": "Nothing picked yet. Search, or open an area below.",
+    "nonePicked": "Nothing picked yet. Choose All to browse by area.",
+    "noMatch": "Nothing matches \"{{q}}\". Try a shorter word or another filter.",
+    "areaCount": "{{n}} operations",
+    "areaPicked": "{{n}} picked",
+    "pickAll": "Pick all",
+    "clearAll": "Clear",
+    "forGoal": "For your goal"
+  },
+  "pageFailed": "This page hit a problem and could not be shown. Reload it; if it happens again, tell an administrator what you clicked.",
+  "reload": "Reload",
+  "alerts": {
+    "title": "Alert address",
+    "lead": "Another system starts this agent by sending its alert to this address (any JSON).",
+    "notYet": "No address yet.",
+    "make": "Make the alert address",
+    "newKey": "Make a new key",
+    "newKeyConfirm": "The current address stops working at once. Make a new one?",
+    "copy": "Copy the address",
+    "example": "Example",
+    "keepSecret": "The key in the address is the permission: share it only with the system that sends the alerts."
   }
 }

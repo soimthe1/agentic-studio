@@ -55,6 +55,18 @@ async def open_session(identity: dict) -> list[dict]:
     return r.json()["cookies"]
 
 
+async def remember_said(agent_id: str, session_id: str, text: str) -> None:
+    """A scheduled agent's conversation holds only its answers (its input is a task step, not a chat box): save the
+    person's words too, so 'remember our chats' recalls them. Best effort: a failure only costs that memory."""
+    cfg = _cfg()
+    try:
+        async with httpx.AsyncClient(base_url=cfg["url"], timeout=15, trust_env=False) as c:
+            await c.post("/studio-engine/remember", json={"flow_id": agent_id, "session_id": session_id, "text": text},
+                         headers={"X-Studio-Engine-Secret": settings.secret(cfg["secret_env"])})
+    except httpx.HTTPError as exc:
+        log.warning("could not keep the person's words in %s: %s", session_id, exc)
+
+
 async def close_session(request: Request) -> None:
     cookies = {k: v for k, v in request.cookies.items() if k in SESSION_COOKIES}
     if not cookies:
@@ -88,7 +100,7 @@ class Engine:
         self._signed_in = bool(headers or cookies.get("access_token_lf") or cookies.get("refresh_token_lf"))
         # One connection pool for all requests (opening a connection per request costs a round trip through the
         # container network); the client itself is per request, so each person's cookies stay their own.
-        self._client = httpx.AsyncClient(base_url=_cfg()["url"], headers=headers, cookies=cookies, timeout=900,
+        self._client = httpx.AsyncClient(base_url=_cfg()["url"], headers=headers, cookies=cookies, timeout=httpx.Timeout(900, connect=10),
                                          trust_env=False, transport=_transport())   # a thorough (thinking) model can work for minutes
 
     async def __aenter__(self) -> Engine:
@@ -100,6 +112,8 @@ class Engine:
     async def _call(self, method: str, path: str, **kw) -> Any:
         if not self._signed_in:
             raise HTTPException(401, "Not signed in")
+        if method == "GET":   # a hung engine must not hold a page for 15 minutes; runs (POST) keep their time
+            kw.setdefault("timeout", httpx.Timeout(60, connect=10))
         try:
             try:
                 r = await self._client.request(method, path, **kw)
@@ -188,22 +202,28 @@ class Engine:
             if pause:
                 log.warning("run of %s failed (%s); trying again in %ss", agent_id, result.get("reply", "")[:80], pause)
                 await asyncio.sleep(pause)
-            result = await self._run_once(agent_id, message, session_id)
+            result = await self._run_once(agent_id, message, session_id, first=not pause)
             if result["status"] != "failed" or result["reply"] not in (MODEL_DOWN, NO_ANSWER):
                 break
+        result.pop("asked", None)
         return _guarded(result)
 
-    async def _run_once(self, agent_id: str, message: str, session_id: str | None = None) -> dict:
+    async def _run_once(self, agent_id: str, message: str, session_id: str | None = None, first: bool = True) -> dict:
         flow = await self._call("GET", f"/api/v1/flows/{agent_id}")
         # A new conversation gets its own session; otherwise the engine reuses the agent id and every run
         # would share one chat memory.
         session_id = session_id or f"run-{uuid.uuid4()}"   # "run-": started from Agent Studio (not by a trigger)
+        asked = _asked_now(flow, message)   # a scheduled agent has no chat input: the person's words replace its task text
+        if asked and first:                 # ...and are saved first, as a chat box would, so its history has them
+            await remember_said(agent_id, session_id, message)
         if _has_approval(flow):
             # Human approval steps pause the run; only the engine's workflow jobs can pause and resume.
-            body = {"flow_id": agent_id, "mode": "background", "input_value": message, "session_id": session_id}
+            body = {"flow_id": agent_id, "mode": "background", "input_value": message, "session_id": session_id,
+                    **({"tweaks": {"task": {"pattern": asked}}} if asked else {})}
             job = await self._call("POST", "/api/v2/workflows", json=body)
-            return await self._job_result(agent_id, job["job_id"], session_id=session_id)
-        body = {"input_value": message, "input_type": "chat", "output_type": "chat", "session_id": session_id}
+            return {**await self._job_result(agent_id, job["job_id"], session_id=session_id), "asked": bool(asked)}
+        body = {"input_value": message, "input_type": "chat", "output_type": "chat", "session_id": session_id,
+                **({"tweaks": {"task": {"pattern": asked}}} if asked else {})}
         out = await self._call("POST", f"/api/v1/run/session/{agent_id}", json=body)
         sid = out.get("session_id") or session_id
         reply = _reply_text(out)
@@ -220,7 +240,7 @@ class Engine:
             errors = [m["text"] for m in await self.messages(session_id=sid) if m["error"] and m["text"].strip()]
             return {"status": "failed", "session_id": sid,
                     "reply": _plain_error(errors[0]) if errors else NO_ANSWER}
-        return {"status": "done", "session_id": sid, "reply": reply}
+        return {"status": "done", "session_id": sid, "reply": reply, "asked": bool(asked)}
 
     async def _job_result(self, agent_id: str, job_id: str, wait_s: int = 600, session_id: str | None = None) -> dict:
         for _ in range(wait_s // 2):
@@ -282,12 +302,14 @@ class Engine:
             raise HTTPException(404, "This approval is no longer waiting")
         if decision not in pending[0]["choices"]:
             raise HTTPException(422, f"Choose one of: {', '.join(pending[0]['choices'])}")
+        if decision == "reject":
+            # A rejection ends the paused run: nothing after the approval step may run. (Resuming down the engine's
+            # "reject" branch still builds the executor, which stays wired to the model and the tools.)
+            await self._call("POST", "/api/v2/workflows/stop", json={"job_id": job_id})
+            return {"status": "done", "reply": "", "session_id": None, "job_id": job_id, "rejected": True}
         await self._call("POST", f"/api/v2/workflows/{job_id}/resume",
                          json={"request_id": pending[0]["request_id"], "decision": {"action_id": decision}})
-        out = await self._job_result(agent_id, job_id)
-        if decision == "reject" and out["status"] == "done":
-            out["reply"] = ""  # the rejected branch only echoes the proposal; nothing ran
-        return _guarded(out)
+        return _guarded(await self._job_result(agent_id, job_id))
 
     async def messages(self, agent_id: str | None = None, session_id: str | None = None, limit: int = 500) -> list[dict]:
         params: dict[str, Any] = {"order": "DESC", "limit": limit}
@@ -346,8 +368,8 @@ def _detail(r: httpx.Response) -> str:
 
 MODEL_DOWN = "The AI model server could not be reached, so the agent could not think. Try again in a minute."
 NO_ANSWER = "The agent finished without an answer."
-TOO_MUCH = ("The agent read more data than its AI model can hold at once. Ask for less (for example one server or only "
-            "critical findings), or use the model with the larger memory.")
+TOO_MUCH = ("The agent read more data than its AI model can hold at once. Ask for less (for example one item, one source or only "
+            "the problems), or use the model with the larger memory.")
 
 
 ENGINE_ERRORS = ("maximum context length", "context_length_exceeded", "connection attempts failed", "connection refused",
@@ -385,6 +407,20 @@ def _tools_used(m: dict) -> list[dict]:
                 ok = not c.get("error") and not (isinstance(res, dict) and res.get("ok") is False)
                 out.append({"name": c.get("name"), "ok": ok, "input": c.get("tool_input"), "output": str(res)[:24000]})   # all the agent saw (studio_tools caps a result at 24k): evidence for the goal check
     return out
+
+
+def _asked_now(f: dict, message: str) -> str:
+    """A scheduled (or watching) agent starts from its fixed task text, not from a chat box. When a person talks to it,
+    their words become this run's task, with the standing task kept as context ("every day list X; when I say solve
+    it, fix it": the chat request is the 'solve it'). Braces are doubled: the task step formats its text."""
+    node = next((n for n in ((f.get("data") or {}).get("nodes") or []) if n.get("id") == "task"), None)
+    if not node or not message.strip():
+        return ""
+    standing = str((((node.get("data") or {}).get("node") or {}).get("template") or {}).get("pattern", {}).get("value") or "")
+    standing = re.sub(r"^.*?Task:\s*", "", standing, flags=re.S)   # drop "Scheduled run: it is time..." / watch round text
+    text = (f"A person is talking to you now. Do what they ask:\n{message.strip()}"
+            + (f"\n\nYour standing task, for context: {standing}" if standing else ""))
+    return text.replace("{", "{{").replace("}", "}}")
 
 
 def _has_approval(f: dict) -> bool:

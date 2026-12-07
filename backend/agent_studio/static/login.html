@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob: data:; form-action 'self'; base-uri 'self'; object-src 'none'">
@@ -9,140 +9,186 @@
 <style>
   @font-face { font-family: Inter; src: url(/auth/assets/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
   @font-face { font-family: "IBM Plex Sans Arabic"; src: url(/auth/assets/plex-arabic-700.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+  /* The app's own colours (frontend/src/styles.css), both themes */
   :root {
-    --graphite: #0B0F14; --navy: #0A1E3D; --cyan: #00D8FF; --aqua: #00F5C8;
-    --lime: #A6FF3D; --silver: #C8D2DE; --mist: #EEF3F7; --white: #FFFFFF;
-    --danger: #FF8A8A;
+    --graphite: #001416; --deep: #002B2D; --cyan: #20D6C5; --aqua: #22C55E; --lime: #A3E635;
     --sans: Inter, "IBM Plex Sans Arabic", Arial, sans-serif;
     --arabic: "IBM Plex Sans Arabic", Tahoma, sans-serif;
+  }
+  [data-theme="dark"] {
+    --bg: #001416; --surface: #03302F; --field: #021F1E; --border: #0E4D4A; --border-hi: #1A6E68;
+    --text: #FFFFFF; --muted: #9CC5BF; --accent: #20D6C5; --danger: #FF8A8A; --danger-bg: rgba(255,138,138,.08);
+    --shadow: 0 24px 60px rgba(0,0,0,.45);
+  }
+  [data-theme="light"] {
+    --bg: #F4FBFA; --surface: #FFFFFF; --field: #FFFFFF; --border: #C5DEDA; --border-hi: #94C2BC;
+    --text: #002B2D; --muted: #3F5F5C; --accent: #006E6A; --danger: #C62828; --danger-bg: #FDECEC;
+    --shadow: 0 1px 2px rgba(0,43,45,.06), 0 20px 44px -22px rgba(0,43,45,.30);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; }
   body {
-    background: var(--graphite); color: var(--white); font-family: var(--sans);
-    font-size: 16px; line-height: 1.5; min-height: 100dvh;
-    display: grid; grid-template-columns: minmax(0, 7fr) minmax(360px, 5fr);
+    background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 16px; line-height: 1.5;
+    min-height: 100dvh;
+    /* brand board takes the room; the sign-in column keeps a reading width (the grid mirrors in Arabic) */
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 500px);
   }
+  html[lang="ar"] body { font-family: var(--arabic); }
 
-  /* Brand field: the one bold element. */
-  .field {
-    position: relative; overflow: hidden; padding: 56px 64px;
-    background: linear-gradient(160deg, var(--navy) 0%, var(--graphite) 78%);
-    display: flex; flex-direction: column; justify-content: space-between;
+  /* Brand board: always the night field, whatever the theme */
+  .brand {
+    position: relative; overflow: hidden; padding: 48px; color: #FFFFFF;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background:
+      radial-gradient(640px 420px at 50% 28%, rgba(32,214,197,.22), transparent 70%),
+      radial-gradient(620px 380px at 50% 112%, rgba(34,197,94,.24), transparent 70%),
+      linear-gradient(180deg, var(--deep) 0%, var(--graphite) 100%);
   }
-  .field .emblem {
-    position: absolute; right: -9%; bottom: -14%; width: min(68vh, 62%);
-    aspect-ratio: 1; opacity: .9; pointer-events: none;
+  .brand .icon { width: 132px; height: 132px; filter: drop-shadow(0 10px 32px rgba(32,214,197,.45)); }
+  .brand .ar {
+    font-family: var(--arabic); font-weight: 700; font-size: clamp(52px, 6.4vw, 88px); line-height: 1.15;
+    margin: 22px 0 0; direction: rtl;
+    background: linear-gradient(110deg, var(--cyan), var(--aqua)); -webkit-background-clip: text; background-clip: text; color: transparent;
   }
-  .field .lockup { position: relative; display: flex; align-items: center; gap: 14px; }
-  .field .lockup img { width: 40px; height: 40px; }
-  .field .lockup span { font-weight: 700; letter-spacing: .04em; }
-  .wordmark { position: relative; max-width: 30ch; }
-  .wordmark .ar {
-    font-family: var(--arabic); font-weight: 700; font-size: clamp(56px, 8vw, 104px);
-    line-height: 1.05; margin: 0; direction: rtl; text-align: left;
-  }
-  .wordmark .en {
-    font-weight: 800; font-size: clamp(28px, 3.4vw, 44px); letter-spacing: .08em; margin: 8px 0 0;
-  }
-  .wordmark .tag { color: var(--cyan); font-weight: 600; margin: 4px 0 0; font-size: 18px; }
-  .wordmark .lede { color: var(--silver); margin: 28px 0 0; font-size: 18px; max-width: 34ch; }
+  .brand .en { font-weight: 800; font-size: clamp(26px, 2.6vw, 36px); letter-spacing: .1em; margin: 2px 0 0; }
+  .brand .tag { color: var(--lime); font-weight: 600; margin: 14px 0 0; font-size: 17px; }
+  .brand .lede { color: #9CC5BF; margin: 8px 0 0; font-size: 16px; max-width: 34ch; }
 
-  /* Form */
-  main { display: flex; align-items: center; justify-content: center; padding: 48px 32px; }
-  form { width: 100%; max-width: 380px; }
-  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; font-weight: 700; }
-  .hint { color: var(--silver); margin: 0 0 32px; }
-  label { display: block; font-weight: 500; margin: 0 0 8px; }
-  .row { margin-bottom: 20px; }
+  /* Sign-in column: switches across the top (theme at one end, language at the other), the card in the middle */
+  main { position: relative; display: grid; place-items: center; padding: 76px 28px 32px; }
+  .switches {
+    position: absolute; top: 18px; inset-inline: 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .pill { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 3px; background: var(--surface); }
+  .pill button {
+    display: inline-flex; align-items: center; gap: 6px;
+    font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); background: transparent;
+    border: 0; border-radius: 999px; padding: 5px 12px; min-height: 32px; cursor: pointer;
+  }
+  .pill button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+  [data-theme="light"] .pill button[aria-pressed="true"] { color: #FFFFFF; }
+  .pill button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .pill svg { width: 15px; height: 15px; }
+  .pill .ar-label { font-family: var(--arabic); }
+
+  .card {
+    width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 30px 28px 24px; box-shadow: var(--shadow);
+  }
+  .head { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 0 22px; }
+  .crest { width: 64px; height: 64px; margin: 0 0 10px; filter: drop-shadow(0 0 16px rgba(32,214,197,.4)); }
+  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 6px; font-weight: 700; }
+  .hint { color: var(--muted); margin: 0; font-size: 15px; }
+  label { display: block; font-weight: 600; font-size: 14px; margin: 0 0 7px; }
+  .row { margin-bottom: 18px; }
+  .row[hidden] { display: none; }
   .control { position: relative; }
   input {
-    width: 100%; height: 48px; padding: 0 14px; font: inherit; color: var(--white);
-    background: #0F1A2B; border: 1px solid #2B3D58; border-radius: 10px;
-    transition: border-color .15s ease;
+    width: 100%; height: 46px; padding: 0 14px; font: inherit; color: var(--text);
+    background: var(--field); border: 1px solid var(--border-hi); border-radius: 10px; transition: border-color .15s ease;
+    direction: ltr;
   }
-  input:hover { border-color: #3D5577; }
-  input:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; border-color: var(--cyan); }
+  html[lang="ar"] input { text-align: right; }
+  input:hover { border-color: var(--accent); }
+  input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
   input[aria-invalid="true"] { border-color: var(--danger); }
-  .control input[type="password"], .control input[data-revealed] { padding-right: 76px; }
+  .control input { padding-inline-end: 76px; }
+  html[lang="ar"] .control input { padding-inline-end: 14px; padding-left: 76px; }
   .reveal {
-    position: absolute; right: 6px; top: 6px; height: 36px; min-width: 64px; padding: 0 10px;
-    font: inherit; font-size: 14px; font-weight: 500; color: var(--cyan);
+    position: absolute; right: 6px; top: 5px; height: 36px; min-width: 64px; padding: 0 10px;
+    font: inherit; font-size: 14px; font-weight: 600; color: var(--accent);
     background: transparent; border: 0; border-radius: 8px; cursor: pointer;
   }
-  .reveal:hover { background: rgba(0, 216, 255, .08); }
-  .reveal:focus-visible { outline: 3px solid var(--cyan); outline-offset: 0; }
+  html[lang="ar"] .reveal { right: auto; left: 6px; }
+  .reveal:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .reveal:focus-visible { outline: 3px solid var(--accent); outline-offset: 0; }
   .error {
-    display: flex; gap: 10px; align-items: flex-start; margin: 0 0 20px; padding: 12px 14px;
-    border: 1px solid rgba(255, 138, 138, .45); border-radius: 10px; background: rgba(255, 138, 138, .08);
-    color: #FFD0D0;
+    display: flex; gap: 10px; align-items: flex-start; margin: 0 0 18px; padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 10px;
+    background: var(--danger-bg); color: var(--danger);
   }
   .error[hidden] { display: none; }
   .error svg { flex: none; margin-top: 3px; }
   button[type="submit"] {
     width: 100%; height: 48px; font: inherit; font-weight: 700; color: var(--graphite);
-    background: var(--lime); border: 0; border-radius: 10px; cursor: pointer;
-    transition: filter .15s ease;
+    background: var(--lime); border: 0; border-radius: 10px; cursor: pointer; transition: filter .15s ease;
   }
-  button[type="submit"]:hover { filter: brightness(.92); }
-  button[type="submit"]:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
+  button[type="submit"]:hover { filter: brightness(.93); }
+  button[type="submit"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
   button[type="submit"][disabled] { opacity: .55; cursor: progress; }
-  .foot { color: #8FA0B6; font-size: 14px; margin: 24px 0 0; }
+  .foot { color: var(--muted); font-size: 14px; margin: 20px 0 0; text-align: center; }
 
   @media (max-width: 900px) {
-    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    .field { padding: 32px 24px 40px; min-height: 0; }
-    .field .emblem { width: 220px; right: -40px; bottom: -60px; opacity: .5; }
-    .wordmark .lede { display: none; }
-    .wordmark { margin-top: 24px; }
-    main { align-items: flex-start; padding: 32px 24px 48px; }
+    body { grid-template-columns: 1fr; }
+    .brand { display: none; }
+    main { align-items: start; padding: 72px 16px 40px; }
+    .switches { inset-inline: 16px; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-  <section class="field" aria-label="{{BRAND}}">
-    <div class="lockup"><img src="/auth/assets/logo.svg" alt="" width="40" height="40"><span>{{BRAND}}</span></div>
-    <div class="wordmark">
-      <p class="ar" lang="ar">{{BRAND_AR}}</p>
-      <p class="en">{{BRAND}}</p>
-      <p class="tag">{{TAGLINE}}</p>
-      <p class="lede">Build, orchestrate and run intelligent agents.</p>
-    </div>
-    <img class="emblem" src="/auth/assets/logo.svg" alt="">
+  <section class="brand" aria-label="{{BRAND}}">
+    <img class="icon" src="/auth/assets/logo.svg" alt="" width="132" height="132">
+    <p class="ar" lang="ar">{{BRAND_AR}}</p>
+    <p class="en">{{BRAND}}</p>
+    <p class="tag" data-word="tagline">{{TAGLINE}}</p>
+    <p class="lede" data-word="lede">Build, orchestrate and run intelligent agents.</p>
   </section>
 
   <main>
-    <form method="post" action="{{ACTION}}" novalidate>
-      <h1>{{TITLE}}</h1>
-      <p class="hint">{{HINT}}</p>
-
-      <div id="form-error" class="error" role="alert" {{ERROR_HIDDEN}}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 17h.01"/></svg>
-        <span>{{ERROR}}</span>
+    <div class="switches">
+      <div class="pill" role="group" aria-label="Theme" data-word-label="theme">
+        <button type="button" data-theme-set="light" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <span data-word="light">Light</span>
+        </button>
+        <button type="button" data-theme-set="dark" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          <span data-word="dark">Dark</span>
+        </button>
       </div>
-
-      <div class="row">
-        <label for="username">Username</label>
-        <input id="username" name="username" type="text" value="{{USERNAME}}" autocomplete="username"
-               autocapitalize="none" spellcheck="false" required aria-invalid="{{INVALID}}" aria-describedby="form-error" autofocus>
+      <div class="pill" role="group" aria-label="Language" data-word-label="language">
+        <button type="button" data-lang="en" aria-pressed="true">English</button>
+        <button type="button" data-lang="ar" aria-pressed="false" class="ar-label" lang="ar">عربي</button>
       </div>
-      <div class="row">
-        <label for="password">Password</label>
-        <div class="control">
-          <input id="password" name="password" type="password" autocomplete="current-password" required
-                 aria-invalid="{{INVALID}}" aria-describedby="form-error">
-          <button class="reveal" type="button" aria-controls="password" aria-pressed="false">Show</button>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <img class="crest" src="/auth/assets/logo.svg" alt="" width="64" height="64">
+        <h1 data-word="title">{{TITLE}}</h1>
+        <p class="hint" data-word="hint">{{HINT}}</p>
+      </div>
+      <form method="post" action="{{ACTION}}" novalidate>
+        <div id="form-error" class="error" role="alert" {{ERROR_HIDDEN}}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 17h.01"/></svg>
+          <span data-word="error">{{ERROR}}</span>
         </div>
-      </div>
-      <div class="row" {{CONFIRM_HIDDEN}}>
-        <label for="confirm">Password again</label>
-        <input id="confirm" name="confirm" type="password" autocomplete="new-password">
-      </div>
-      <button type="submit">{{BUTTON}}</button>
-      <p class="foot">{{FOOT}}</p>
-    </form>
+        <div class="row">
+          <label for="username" data-word="username">Username</label>
+          <input id="username" name="username" type="text" value="{{USERNAME}}" autocomplete="username"
+                 autocapitalize="none" spellcheck="false" required aria-invalid="{{INVALID}}" aria-describedby="form-error" autofocus>
+        </div>
+        <div class="row">
+          <label for="password" data-word="password">Password</label>
+          <div class="control">
+            <input id="password" name="password" type="password" autocomplete="current-password" required
+                   aria-invalid="{{INVALID}}" aria-describedby="form-error">
+            <button class="reveal" type="button" aria-controls="password" aria-pressed="false" data-word="show">Show</button>
+          </div>
+        </div>
+        <div class="row" {{CONFIRM_HIDDEN}}>
+          <label for="confirm" data-word="again">Password again</label>
+          <input id="confirm" name="confirm" type="password" autocomplete="new-password">
+        </div>
+        <button type="submit" data-word="button">{{BUTTON}}</button>
+        <p class="foot" data-word="foot">{{FOOT}}</p>
+      </form>
+    </div>
   </main>
+  <script type="application/json" id="words">{{WORDS}}</script>
   <script src="/auth/login.js"></script>
 </body>
 </html>

@@ -89,7 +89,8 @@ def test_only_admins_approve(app):
 
 def test_discover_checks_only_the_listed_systems(app):
     # config app.discover lists known addresses; Agent Studio only reads what each one publishes (never scans)
-    listed = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))["app"]["discover"]
+    from agent_studio import settings   # the settings the app really uses (config.yaml + a site's config/local)
+    listed = settings.load()["app"]["discover"]
     systems = app.get(V1 + "/tools/discover", timeout=120).json()["systems"]
     assert [s["address"] for s in systems] == listed, "exactly the listed systems, nothing else"
     for s in systems:
@@ -107,3 +108,32 @@ def test_starter_ideas_come_from_the_real_operations(app):
     assert ("act" in {i["kind"] for i in ideas}) == bool(some["changes"]), "change ideas only for systems that can change"
     assert all(some["name"] in i["text"] for i in ideas)
     assert app.get(V1 + "/tools/no_such_system/starters").status_code == 404
+
+
+def test_a_post_that_only_asks_is_a_read_and_everything_else_is_a_change():
+    """POST /ask, /search, /query change nothing: no approval per call. Anything else stays a change (approval)."""
+    from agent_studio.tools import _asks
+    reads = [("/v1/ask", {}), ("/api/search", {}), ("/api/documents/query", {}), ("/x", {"operationId": "search_documents"})]
+    changes = [("/api/v1/vulnerabilities/act", {}), ("/api/actions", {}), ("/api/askew", {}),
+               ("/api/query-runs", {"operationId": "create_query_run"}), ("/api/users", {}), ("/api/devices/{id}/reboot", {})]
+    assert all(_asks("post", p, o) for p, o in reads)
+    assert not any(_asks("post", p, o) for p, o in changes)
+    assert not _asks("get", "/api/search", {})   # GET is a read anyway; the rule is only about POST
+
+
+def test_a_product_without_api_description_is_recognised(monkeypatch):
+    """No openapi.json: what answers at the address (server, title, start of the answer) goes to the code-tool writer."""
+    import httpx as _httpx
+    from agent_studio import tools as _tools
+
+    class Fake:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url):
+            return _httpx.Response(200, headers={"server": "Jetty(9.4)", "content-type": "text/html"},
+                                   text="<html><title>Welcome to the Apache Tika 2.9.2 Server</title><body>For endpoints see /tika</body></html>",
+                                   request=_httpx.Request("GET", url))
+    monkeypatch.setattr(_tools.httpx, "Client", Fake)
+    seen = _tools.fingerprint("http://docs:9998")
+    assert "Tika" in seen and "server: Jetty" in seen and "<" not in seen

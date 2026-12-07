@@ -79,12 +79,16 @@ export function PlanPanels({ design, cat, estimates, busy, answers, setAnswers, 
           <p className={`notice ${plan.existing_app.fully_covered ? "warn" : "info"}`}><Lightbulb size={16} />
             <span><b>{cat.apps.find((a) => a.id === plan.existing_app!.id)?.name} {t("create2.alreadyDoes")}</b> {plan.existing_app.reason}</span></p>
         )}
-        {plan.missing.map((m) => (
+        {missingOnce(plan.missing).map((m) => (
           <div key={m.need} className="notice warn"><Wrench size={16} /><div><b>{t("create2.noTool")}</b> <span>{m.need}</span>
+            {/* data that lives in another system (logs, tickets, inventory) cannot be written as code: that system is connected.
+                An action (read a PDF, check a certificate) can be written. */}
+            {m.kind !== "tool" && <p className="help">{t("create2.needsSystem")}</p>}
             <div className="actions start">
               <AutoTool need={m.need} send={send} />
-              <WriteTool need={m.need} />
-              <Link className="btn" to={`/tools?need=${encodeURIComponent(m.need)}&design=${design.id}`}>{t("create2.createTool")}</Link>
+              {m.kind === "tool" && <WriteTool need={m.need} />}
+              {/* one system often covers every missing need ("read vulnerabilities" + "solve them"): ask for all of them */}
+              <Link className="btn" to={`/tools?need=${encodeURIComponent(plan.missing.map((x) => x.need).join("; "))}&design=${design.id}`}>{t("create2.createTool")}</Link>
               <button className="btn ghost" onClick={() => send(`Continue without: ${m.need}`)}>{t("create2.skip")}</button>
             </div></div></div>
         ))}
@@ -169,20 +173,7 @@ export function PlanPanels({ design, cat, estimates, busy, answers, setAnswers, 
                 <label className="nc-label" htmlFor="agent-name">{t("create.name")}</label>
                 <input id="agent-name" className="input" defaultValue={prefs.name} maxLength={80} onBlur={(e) => e.target.value !== prefs.name && setPrefs({ name: e.target.value })} />
                 <span className="nc-label">{t("create2.uses")}</span>
-                <div className="caps">
-                  {cat.capabilities.map((c) => {
-                    const on = prefs.capabilities.includes(c.id);
-                    const off = c.status !== "ready";
-                    return (
-                      <label key={c.id} className={`cap ${on ? "on" : ""} ${off ? "off" : ""}`} title={c.description}>
-                        <input type="checkbox" checked={on} disabled={off} onChange={() => setPrefs({ capabilities: on ? prefs.capabilities.filter((x) => x !== c.id) : [...prefs.capabilities, c.id] })} />
-                        <span><b>{c.label}</b><small>{c.description}</small></span>
-                        {off ? <em className="badge err">{t("create2.needsSetup")}</em> : c.test_system ? <em className="badge">{t("create2.testSystem")}</em> : null}
-                        {c.side_effect === "write" && <em className="badge warn">{t("create2.changes")}</em>}
-                      </label>
-                    );
-                  })}
-                </div>
+                <Abilities all={cat.capabilities} chosen={prefs.capabilities} set={(ids) => setPrefs({ capabilities: ids })} />
               </div>
               <div>
                 <span className="nc-label">{t("create2.notify")}</span>
@@ -280,6 +271,15 @@ function AutoTool({ need, send }: { need: string; send: (text: string) => void }
 }
 
 
+/** Missing tools as one need: one tool written for all of them ("response time; certificate expiry") instead of
+ *  one tool per sentence the designer wrote. Missing systems and data stay separate. */
+function missingOnce<M extends { need: string; kind: string }>(missing: M[]): M[] {
+  const tools = missing.filter((m) => m.kind === "tool");
+  return tools.length < 2 ? missing
+    : [{ ...tools[0], need: tools.map((m) => m.need).join("; ") }, ...missing.filter((m) => m.kind !== "tool")];
+}
+
+
 /** "Write a tool": Agent Studio writes a Python tool for the need, tries it in the engine and lists its risks; an
  *  administrator reads the code and approves it on the Systems page (changes still ask a person on every call). */
 function WriteTool({ need }: { need: string }) {
@@ -294,3 +294,40 @@ function WriteTool({ need }: { need: string }) {
     : <button className="btn" disabled={busy} onClick={go} title={t("code.writeHint")}>{busy ? t("code.writing") : t("code.write")}</button>;
 }
 
+
+
+/** What the agent uses: the chosen abilities first; everything else folded away with a search, so a studio with many
+ *  connected systems never shows a wall of boxes. Abilities that need setup sit at the end, switched off. */
+function Abilities({ all, chosen, set }: { all: Catalog["capabilities"]; chosen: string[]; set: (ids: string[]) => void }) {
+  const { t } = useTranslation();
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const flip = (id: string) => set(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const rest = all.filter((c) => !chosen.includes(c.id) && words.every((w) => `${c.label} ${c.description}`.toLowerCase().includes(w)))
+    .sort((a, b) => Number(a.status !== "ready") - Number(b.status !== "ready"));
+  const item = (c: Catalog["capabilities"][number]) => {
+    const on = chosen.includes(c.id);
+    const off = c.status !== "ready";
+    return (
+      <label key={c.id} className={`cap ${on ? "on" : ""} ${off ? "off" : ""}`} title={c.description}>
+        <input type="checkbox" checked={on} disabled={off && !on} onChange={() => flip(c.id)} />
+        <span><b>{c.label}</b><small>{c.description}</small></span>
+        {off ? <em className="badge err">{t("create2.needsSetup")}</em> : c.test_system ? <em className="badge">{t("create2.testSystem")}</em> : null}
+        {c.side_effect === "write" && <em className="badge warn">{t("create2.changes")}</em>}
+      </label>
+    );
+  };
+  return (
+    <>
+      <div className="caps">{all.filter((c) => chosen.includes(c.id)).map(item)}</div>
+      {!chosen.length && <p className="help">{t("create2.noAbilities")}</p>}
+      <details className="more-abilities" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>{t("create2.addAbility", { n: all.length - chosen.length })}</summary>
+        <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("create2.searchAbilities")} aria-label={t("create2.searchAbilities")} />
+        <div className="caps compact">{rest.map(item)}</div>
+        {!rest.length && <p className="help">{t("ops.noMatch", { q })}</p>}
+      </details>
+    </>
+  );
+}

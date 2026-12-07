@@ -22,8 +22,11 @@ def test_saved_sign_in_is_encrypted_and_readable_by_the_tools(tmp_path, monkeypa
     assert vault.get(name) == "p@ss word" and tool_vault.read(tmp_path, name) == "p@ss word"
     monkeypatch.setenv("STUDIO_ENGINE_SECRET", "rotated")
     assert tool_vault.read(tmp_path, name) is None          # wrong key: treated as "no saved sign-in"
+    vault.put(name + "__AHMED", "own")
+    vault.put("STUDIO_TOOL_OPS_PORTAL_2_SECRET", "other tool")
     vault.drop(name)
-    assert not vault.has(name)
+    assert not vault.has(name) and not vault.has(name + "__AHMED"), "a removed tool keeps nobody's sign-in"
+    assert vault.has("STUDIO_TOOL_OPS_PORTAL_2_SECRET")
 
 
 def test_sign_in_to_a_system_that_is_not_there_says_so():

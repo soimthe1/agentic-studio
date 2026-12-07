@@ -29,7 +29,7 @@ from agent_studio.engine import Engine
 
 router = APIRouter(prefix="/api/studio/v1", tags=["Tools"])
 
-API_PATHS = ("", "/openapi.json", "/api/openapi.json", "/docs/openapi.json", "/api/v1/openapi.json")
+API_PATHS = ("", "/openapi.json", "/api/openapi.json", "/docs/openapi.json", "/api/v1/openapi.json", "/v1/openapi.json")
 
 
 def contract_paths() -> tuple[str, ...]:
@@ -98,6 +98,18 @@ def _fields(schema: dict, spec: dict) -> list[str]:
     return list((schema.get("properties") or {}).keys())[:20]
 
 
+READ_POST = re.compile(r"(?i)(ask|answer|search|query|lookup|find|preview|explain|estimate|count|validate)s?")
+
+
+def _asks(method: str, path: str, op: dict) -> bool:
+    """A POST that only asks (question answering, search, lookups) is a read: it changes nothing, so it must not need a
+    person's approval on every call. Deliberately narrow: the last path word or the operation id names the asking."""
+    if method != "post":
+        return False
+    last = [w for w in path.strip("/").split("/") if w and not w.startswith("{")][-1:] or [""]
+    return bool(READ_POST.fullmatch(last[0]) or READ_POST.fullmatch(str(op.get("operationId") or "").split("_")[0]))
+
+
 def _from_openapi(spec: dict) -> list[dict]:
     ops = []
     for path, item in (spec.get("paths") or {}).items():
@@ -110,7 +122,7 @@ def _from_openapi(spec: dict) -> list[dict]:
                 "id": _slug(op.get("operationId") or f"{method}_{path}"),
                 "method": method.upper(), "path": path,
                 "summary": (op.get("summary") or op.get("description") or f"{method.upper()} {path}").strip()[:200],
-                "kind": "read" if method == "get" else "change",
+                "kind": "read" if method == "get" or _asks(method, path, op) else "change",
                 "query": [p["name"] for p in params if p.get("in") == "query"][:20],
                 "path_params": [p["name"] for p in params if p.get("in") == "path"],
                 "body": _fields(body, spec),
@@ -132,6 +144,26 @@ def _from_contract_yaml(doc: dict) -> list[dict]:
     return out
 
 
+def fingerprint(address: str, verify: bool = True) -> str:
+    """What a system says about itself at its address (server, title, start of its answer): enough for the code-tool
+    writer to recognise a common product when it publishes no API description. Read-only, one GET."""
+    try:
+        with httpx.Client(timeout=10, trust_env=False, follow_redirects=True, verify=verify) as c:
+            r = c.get(address)
+    except httpx.HTTPError:
+        return ""
+    title = re.search(r"(?is)<title[^>]*>(.*?)</title>", r.text or "")
+    body = re.sub(r"(?s)<script.*?</script>|<style.*?</style>|<[^>]+>", " ", r.text or "")
+    parts = [f"HTTP {r.status_code}"]
+    for h in ("server", "www-authenticate", "content-type", "x-powered-by"):
+        if r.headers.get(h):
+            parts.append(f"{h}: {r.headers[h][:80]}")
+    if title:
+        parts.append("title: " + " ".join(title.group(1).split())[:100])
+    parts.append("answer: " + " ".join(body.split())[:600])
+    return "; ".join(parts)[:900]
+
+
 def learn(address: str, need: str = "", trust_cert: bool = False) -> dict:
     u = urlparse(address.strip())
     if u.scheme not in ("http", "https") or not u.hostname:
@@ -151,10 +183,12 @@ def learn(address: str, need: str = "", trust_cert: bool = False) -> dict:
         if "answered" not in why:
             raise HTTPException(404, {"reason": "unreachable", "text":
                 "Nothing answered at that address. Check the address and port, and that this server can reach it."})
-        raise HTTPException(404, {"reason": "no_contract", "text":
-            "The system answered, but it does not publish a description of what it can do, so there is nothing to "
-            "learn from. Ask its owners to switch on its API description (/openapi.json - one setting in most web "
-            "frameworks) or to add a contract file. Looked for: openapi.json, " + ", ".join(p.lstrip("/") for p in contract_paths()[5:]) + "."})
+        seen = fingerprint(address.strip(), verify=not trust_cert)
+        raise HTTPException(404, {"reason": "no_contract", "can_write": True, "fingerprint": seen, "text":
+            "The system answered, but it publishes no description of its API (looked for openapi.json, "
+            + ", ".join(p.lstrip("/") for p in contract_paths()[5:]) + "). Agent Studio can still write a tool for it: "
+            "its AI knows the APIs of common products and tries the tool on the real system before anyone approves it."
+            + (f" It answered as: {seen[:160]}" if seen else "")})
     url, doc = found
     ops = _from_openapi(doc) if "paths" in doc else _from_contract_yaml(doc)
     servers = doc.get("servers") or []
@@ -169,6 +203,8 @@ def learn(address: str, need: str = "", trust_cert: bool = False) -> dict:
     info = doc.get("info") or {}
     login = next((o for o in ops if o["method"] == "POST" and re.search(r"(log|sign)[-_]?in|/token$", o["path"], re.I)
                   and {"username", "password"} <= set(o.get("body") or [])), None)
+    ops = [o for o in ops if o is not login]   # signing in is the tool's own job, never an operation an agent calls
+    ops.sort(key=lambda o: not o["matches_need"])   # big systems: what the goal needs survives the cut below
     return {"sign_in": {"type": "ad_login", "login_path": login["path"]} if login else None, "trust_cert": trust_cert,
             "title": str(info.get("title") or doc.get("name") or host)[:80], "description": str(info.get("description") or "")[:400],
             "base_url": api_base.rstrip("/") + "/", "contract_url": url, "operations": ops[:300], "existing": existing}
@@ -186,8 +222,9 @@ def discover() -> list[dict]:
     def one(address: str) -> dict:
         try:
             got = learn(address)
-        except HTTPException as exc:
-            return {"address": address, "found": False, "detail": exc.detail}
+        except HTTPException as exc:   # learn() explains as {reason, text}: the list shows the plain words
+            d = exc.detail
+            return {"address": address, "found": False, "detail": str(d.get("text") or d.get("reason") or d) if isinstance(d, dict) else str(d)}
         reads = sum(1 for o in got["operations"] if o["kind"] == "read")
         return {"address": address, "found": True, "title": got["title"], "description": got["description"][:200],
                 "reads": reads, "changes": len(got["operations"]) - reads, "connected": [e["id"] for e in got["existing"]]}
@@ -330,7 +367,7 @@ async def list_tools(request: Request):
     connected = [{"id": name, "kind": "system", "name": next((a["name"] for a in cat["apps"] if a["id"] == name), name),
                   "test_system": bool(a.get("mock")), "built_in": a.get("type", "generic") != "generic", "reads": list((a.get("operations") or {}) if isinstance(a.get("operations"), dict) else []),
                   "changes": list(a.get("actions") or {}) if isinstance(a.get("actions"), dict) else [],
-                  "sign_in": _sign_in_state(name, a), "base_url": a.get("base_url", ""),
+                  "sign_in": _sign_in_state(name, a, me["username"]), "base_url": a.get("base_url", ""),
                   "managed": name in learned}       # learned and approved here: can be changed and removed here
                  for name, a in apps.items() if isinstance(a, dict)]
     spec_of = {d["tool_id"]: d["spec"] for d in sorted(drafts, key=lambda d: d["updated_at"]) if d["status"] == "approved"}
@@ -349,11 +386,55 @@ async def list_tools(request: Request):
     return {"connected": connected, "requests": drafts, "can_approve": _admin(me)}
 
 
-def _sign_in_state(name: str, app: dict) -> dict | None:
+def personal_key(base_env: str, user: str) -> str:
+    """Same rule as the tools (studio_tools core/apps.py): one person's own sign-in sits next to the system's password."""
+    return f"{base_env}__{re.sub(r'[^A-Z0-9]', '_', user.upper())}"
+
+
+def _sign_in_state(name: str, app: dict, user: str = "") -> dict | None:
     auth = app.get("auth") or {}
     if not isinstance(auth, dict) or auth.get("type") != "ad_login":
         return None
-    return {"account": auth.get("username") or "", "saved": vault.has(auth.get("password_env") or vault.env_name(name))}
+    base = auth.get("password_env") or vault.env_name(name)
+    mine = vault.get(personal_key(base, user) + "_USER") if user and vault.has(personal_key(base, user)) else None
+    return {"account": auth.get("username") or "", "saved": vault.has(base),
+            "personal": str(auth.get("personal", "")).lower() == "required", "mine": mine}
+
+
+class MySignInIn(BaseModel):
+    account: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/tools/{tool_id}/my-sign-in", summary="Save your own user id and password for a system: agents you own then act as you there",
+             dependencies=[roles.need("builder")])
+async def save_my_sign_in(tool_id: str, body: MySignInIn, request: Request):
+    me = await _me(request)
+    app = _signed_tool(tool_id)
+    result = await run_in_threadpool(check_sign_in, tool_id, body.account, body.password)
+    if not result["ok"]:
+        raise HTTPException(400, f"Not saved: {result['detail']}")
+    base = app["auth"].get("password_env") or vault.env_name(tool_id)
+    await run_in_threadpool(vault.put, personal_key(base, me["username"]), body.password)
+    await run_in_threadpool(vault.put, personal_key(base, me["username"]) + "_USER", body.account)
+    from agent_studio import activity
+    await activity.note(me["username"], "saved their own sign-in to a system", tool_id)
+    return result
+
+
+class PersonalIn(BaseModel):
+    required: bool
+
+
+@router.post("/tools/{tool_id}/personal", summary="Everyone uses their own sign-in to this system (administrators)",
+             dependencies=[roles.need("admin")])
+async def set_personal(tool_id: str, body: PersonalIn, request: Request):
+    me = await _me(request)
+    _signed_tool(tool_id)
+    await run_in_threadpool(_set_auth_field, tool_id, "personal", "required" if body.required else None)
+    from agent_studio import activity
+    await activity.note(me["username"], "requires own sign-ins" if body.required else "allows the shared sign-in", tool_id)
+    return {"personal": body.required}
 
 
 def _used_by(owner: str, app_of: dict) -> dict[str, list[dict]]:
@@ -388,7 +469,7 @@ async def request_tool(body: DraftIn, request: Request):
             raise HTTPException(409, "A change to this tool is already waiting for approval")
     else:
         tool_id = _slug(body.name, 30)
-        known = set((capabilities.tools_config().get("apps") or {})) | {d["tool_id"] for d in rows if d["status"] != "rejected"}
+        known = set((capabilities.tools_config().get("apps") or {})) | {d["tool_id"] for d in rows if d["status"] not in ("rejected", "removed")}
         if tool_id in known:
             raise HTTPException(409, f"A tool called '{tool_id}' already exists or is requested; reuse it, or request a new version of it")
     for o in body.operations:
@@ -404,7 +485,7 @@ async def request_tool(body: DraftIn, request: Request):
 def sign_in(base: str, login_path: str, account: str, password: str, verify: bool = True) -> tuple[httpx.Client | None, str]:
     """Sign in to a system the way its own web page does (user id + password -> token or session cookie).
     Returns a signed-in client, or None and a plain reason."""
-    c = httpx.Client(timeout=10, trust_env=False, follow_redirects=False, verify=verify)
+    c = httpx.Client(timeout=30, trust_env=False, follow_redirects=False, verify=verify)   # directory-backed sign-ins can be slow
     try:
         r = c.post(base.rstrip("/") + "/" + (login_path or "/api/v1/auth/login").lstrip("/"),
                    json={"username": account, "password": password})
@@ -414,6 +495,9 @@ def sign_in(base: str, login_path: str, account: str, password: str, verify: boo
     if r.status_code in (401, 403):
         c.close()
         return None, "the user id or password was refused"
+    if r.status_code == 404 and "json" in r.headers.get("content-type", ""):
+        c.close()
+        return None, "this system does not know that user id (it may keep its own accounts)"
     if r.status_code >= 300:
         c.close()
         return None, f"sign-in failed (HTTP {r.status_code})"
@@ -463,6 +547,10 @@ def try_tool(spec: dict, tool_id: str = "") -> dict:
             started = time.monotonic()
             try:
                 r = c.get(base + "/" + o["path"].lstrip("/"))
+                if r.status_code == 422 and o.get("query"):   # it wants values (e.g. which CVE): an agent supplies them
+                    results.append({"id": o["id"], "summary": o["summary"], "ok": None,
+                                    "detail": f"needs values ({', '.join(o['query'][:4])}): checked when an agent uses it"})
+                    continue
                 ok = r.status_code < 400 or (not signed and spec["sign_in"] != "none" and r.status_code in (401, 403))
                 detail = f"HTTP {r.status_code}" + (" (sign-in required, as declared)" if ok and r.status_code in (401, 403) else "")
                 if r.status_code < 400:
@@ -609,6 +697,24 @@ def check_sign_in(tool_id: str, account: str = "", password: str = "") -> dict:
     return {"ok": c is not None, "detail": note, "account": account}
 
 
+def _set_auth_field(tool_id: str, field: str, value) -> None:
+    """Change one sign-in setting in the system's contract (the comment header is kept); None removes it."""
+    path = capabilities.contracts_dir() / f"{tool_id}.yaml"
+    if not path.is_file():
+        raise HTTPException(404, "Only systems connected here can be changed here")
+    text = path.read_text(encoding="utf-8")
+    header = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#"))
+    doc = yaml.safe_load(text) or {}
+    auth = ((((doc.get("tools") or {}).get("apps") or {}).get(tool_id)) or {}).get("auth")
+    if not isinstance(auth, dict):
+        raise HTTPException(404, "This system does not sign in with a user id and password")
+    if value is None:
+        auth.pop(field, None)
+    else:
+        auth[field] = value
+    path.write_text(header + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
 def _set_account(tool_id: str, account: str) -> None:
     """A new user id goes into the contract (not secret); the comment header is kept."""
     path = capabilities.contracts_dir() / f"{tool_id}.yaml"
@@ -717,7 +823,8 @@ def pick(need: str, systems: list[dict], changes: bool = False) -> dict:
     from agent_studio import ai_providers, settings
 
     menu = [{"index": i, "system": s["title"], "operations": [{"id": o["id"], "kind": o["kind"], "summary": o["summary"], "path": o["path"]}
-                                                              for o in s["operations"] if changes or o["kind"] == "read"][:120]}
+                                                              for o in sorted(s["operations"], key=lambda o: not o["matches_need"])
+                                                              if changes or o["kind"] == "read"][:120]}
             for i, s in enumerate(systems)]
     ai_providers.configure(settings.load()["ai"], base_dir=settings.REPO)
     raw = ai_providers.chat([{"role": "system", "content": AUTO_PICK},
@@ -769,7 +876,7 @@ def auto_draft(need: str, owner: str, who: str, address: str = "", trust_cert: b
                 "text": f"Already available: use {', '.join(reuse)} (it offers what is needed). Nothing new was drafted."}
     tool_id = _slug(choice.get("name") or s["title"], 30)
     rows = store.list_tool_drafts(None)
-    taken = set(capabilities.tools_config().get("apps") or {}) | {d["tool_id"] for d in rows if d["status"] != "rejected"}
+    taken = set(capabilities.tools_config().get("apps") or {}) | {d["tool_id"] for d in rows if d["status"] not in ("rejected", "removed")}
     if tool_id in taken:
         tool_id = _slug(f"{tool_id}_{len(rows) + 1}", 30)
     draft = {"name": str(choice.get("name") or s["title"])[:60], "purpose": str(choice.get("purpose") or need)[:400],

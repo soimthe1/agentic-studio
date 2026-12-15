@@ -1,6 +1,8 @@
 """Public-release check: refuses a public copy that still carries any organisation detail.
 
 Run before publishing to GitHub:   python scripts/release_check.py            (exit 1 = not ready)
+The pre-push hook also runs it on exactly what is being pushed:   python scripts/release_check.py --commits A..B
+(every file as it is in every pushed commit, commit messages, author and committer names and e-mails).
 What it looks for is listed in PATTERNS; files that never go public (secrets, local data, the organisation's own
 config/local, branding/brand.local, docs/local) are skipped. The organisation's own words: config/local/release-words.txt
 (one regular expression per line) or --also "word1,word2".
@@ -25,8 +27,11 @@ SKIP_DIRS = {".git", ".venv", "node_modules", "dist", "data", "__pycache__", ".p
 SKIP_FILES = {"HANDOVER.md", "CLAUDE.md"}
 SKIP_PREFIXES = (".env",)
 SKIP_PATHS = ("config/local/", "branding/brand.local/", "docs/local/")   # never committed (.gitignore)
-TEXT = {".py", ".ts", ".tsx", ".js", ".mjs", ".json", ".yaml", ".yml", ".md", ".html", ".css", ".ps1", ".sh", ".toml",
-        ".txt", ".cfg", ".ini", ".svg", ".example", ""}
+PRIVATE = re.compile(r"^(branding/brand\.local/|config/local/|docs/local/|data/|\.env($|\.)|CLAUDE\.md$|(.*/)?HANDOVER\.md$)")
+
+
+def is_text(b: bytes) -> bool:
+    return b"\0" not in b[:8000]
 
 
 def files():
@@ -41,8 +46,33 @@ def files():
                 continue
             if name.startswith(SKIP_PREFIXES) and not name.endswith(".example"):
                 continue
-            if p.suffix.lower() in TEXT and p.stat().st_size < 3_000_000:
-                yield rel, p
+            if p.stat().st_size < 3_000_000:
+                b = p.read_bytes()
+                if is_text(b):
+                    yield rel, b.decode("utf-8", "ignore")
+
+
+def git(*a: str) -> bytes:
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, check=True).stdout
+
+
+def commits(rng: str):
+    """Every file as it is in every pushed commit (nothing skipped), each message, author and committer."""
+    for c in git("rev-list", rng).decode().split():
+        yield f"{c[:8]} commit", git("show", "-s", "--format=%an <%ae> | %cn <%ce>%n%B", c).decode("utf-8", "ignore"), True
+        for path in git("diff-tree", "--no-commit-id", "-r", "--name-only", "--root", "-z", c).decode("utf-8", "ignore").split("\0"):
+            if not path:
+                continue
+            if PRIVATE.match(path) and not path.endswith(".example"):
+                yield f"{c[:8]}:{path}", "PRIVATE FILE", False
+                continue
+            try:
+                b = git("show", f"{c}:{path}")
+            except Exception:
+                continue   # deleted in this commit
+            yield f"{c[:8]}:{path}", (path + "\n" + b.decode("utf-8", "ignore")) if is_text(b) else path, False
 
 
 def main() -> int:
@@ -50,23 +80,30 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--also", default="", help="extra comma-separated words that must not appear")
     ap.add_argument("--show", type=int, default=5, help="examples to show per kind")
+    ap.add_argument("--commits", default="", help="git range being pushed, e.g. origin/main..HEAD (or one sha)")
     args = ap.parse_args()
-    pats = dict(PATTERNS)
+    pats = {k: re.compile(v) for k, v in PATTERNS.items()}
+    org = {}
     if WORDS.is_file():
         for n, w in enumerate(l.strip() for l in WORDS.read_text(encoding="utf-8").splitlines()):
             if w and not w.startswith("#"):
-                pats[f"organisation word #{n + 1}"] = w
+                org[f"organisation word #{n + 1}"] = re.compile(w)   # case as written: (?i) in the list where wanted
     for w in filter(None, (x.strip() for x in args.also.split(","))):
-        pats[f"word '{w}'"] = re.escape(w)
-    found: dict[str, list[str]] = {k: [] for k in pats}
-    for rel, p in files():
-        try:
-            text = p.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
+        org[f"word '{w}'"] = re.compile(re.escape(w), re.I)
+    pats.update(org)
+    found: dict[str, list[str]] = {k: [] for k in [*pats, "private file"]}
+    if args.commits:
+        items = commits(args.commits)
+    else:
+        items = ((rel, text, False) for rel, text in files())
+    for rel, text, is_meta in items:
+        if text == "PRIVATE FILE":
+            found["private file"].append(rel)
             continue
-        for kind, pat in pats.items():
+        use = org if is_meta else pats   # the public author e-mail is expected in commit metadata
+        for kind, pat in use.items():
             for n, line in enumerate(text.splitlines(), 1):
-                if re.search(pat, line) and "release-ok" not in line:   # deliberate generic sample, marked in place
+                if pat.search(line) and "release-ok" not in line:   # deliberate generic sample, marked in place
                     found[kind].append(f"{rel}:{n}: {line.strip()[:110]}")
     bad = {k: v for k, v in found.items() if v}
     for kind, hits in bad.items():

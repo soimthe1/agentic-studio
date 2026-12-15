@@ -2,6 +2,8 @@
 # config.prod.yaml carries the same keys with production values (APP_ENV=prod merges it over this file).
 
 app:                                  # the Agent Studio app (backend/ + frontend/)
+  recheck_hours: 24                        # re-read every connected system this often (read-only) to spot new or removed operations; 0 = off
+  timezone: UTC                           # organisation time zone (IANA): schedules run in it unless an agent says otherwise
   contract_files: [agent-studio.yaml, AGENT-STUDIO.md]   # contract files systems may publish (besides OpenAPI)
   public_url: http://127.0.0.1:5195        # dev: the Vite dev server (dev.ps1 start); other PCs use http://<this-pc-ip>:5195
   port: 8095

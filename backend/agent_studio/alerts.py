@@ -88,8 +88,14 @@ async def receive_alert(agent_id: str, key: str, request: Request):
         for attempt in range(15):    # a just-made address takes the engine a while to open (404 until then; ~30 s under load)
             ts = str(int(time.time()))
             sig = "v1=" + hmac.new(secret.encode(), f"v1:{ts}:".encode() + body, hashlib.sha256).hexdigest()
-            r = await c.post(path, content=body, headers={"Content-Type": "application/json", "X-Langflow-Signature": sig,
-                                                          "X-Langflow-Timestamp": ts})
+            try:
+                r = await c.post(path, content=body, headers={"Content-Type": "application/json", "X-Langflow-Signature": sig,
+                                                              "X-Langflow-Timestamp": ts})
+            except httpx.TransportError:   # the engine dropped the connection (busy or restarting): try again
+                if attempt == 14:
+                    raise HTTPException(502, "The agent engine did not answer; the alert was not delivered") from None
+                await asyncio.sleep(2)
+                continue
             if r.status_code != 404 or attempt == 14:
                 break
             await asyncio.sleep(2)

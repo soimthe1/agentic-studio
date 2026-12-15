@@ -7,7 +7,7 @@ import { useLoad } from "./useLoad";
 type Tool = { name: string; description: string };
 
 /** MCP servers the agents can use: check one (lists its tools), connect it (administrators), disconnect it. */
-export function McpServers({ canConnect, open, onClose }: { canConnect: boolean; open: boolean; onClose: () => void }) {
+export function McpServers({ canConnect, open, onClose, part = "all" }: { canConnect: boolean; open: boolean; onClose: () => void; part?: "all" | "form" | "list" }) {
   const { t } = useTranslation();
   const list = useLoad(api.mcpServers);
   const [form, setForm] = useState({ name: "", url: "", purpose: "", key_header: "x-api-key", key_env: "", key: "", changes: false });
@@ -23,9 +23,9 @@ export function McpServers({ canConnect, open, onClose }: { canConnect: boolean;
 
   return (
     <>
-      {open && (
-        <section className="card inner connect" style={{ marginBottom: 24 }}>
-          <h2>{t("mcps.title")}<small className="tech">MCP</small></h2>
+      {open && part !== "list" && (
+        <section className={part === "form" ? "drawer-stage connect" : "card inner connect"} style={part === "form" ? undefined : { marginBottom: 24 }}>
+          {part !== "form" && <h2>{t("mcps.title")}<small className="tech">MCP</small></h2>}
           <p className="help">{t("mcps.lead")}</p>
           <div className="skill-edit mcp-form">
             <label>{t("mcps.name")}<input className="input" value={form.name} onChange={(e) => set("name", e.target.value)} /></label>
@@ -56,7 +56,7 @@ export function McpServers({ canConnect, open, onClose }: { canConnect: boolean;
           {msg && <p className="notice err" role="alert">{msg}</p>}
         </section>
       )}
-      {(list.data?.length ?? 0) > 0 && (
+      {part !== "form" && (list.data?.length ?? 0) > 0 && (
         <section className="card" style={{ marginBottom: 24 }}>
           <h2>{t("mcps.connected")}<small className="tech">MCP servers</small></h2>
           <div className="list">

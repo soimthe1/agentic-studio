@@ -47,7 +47,7 @@ capabilities:
     requires: notify
   - id: document
     label: Create a document
-    description: Produce a Word or Excel document from the agent's findings.
+    description: Produce a Word, Excel or PDF document from the agent's findings.
     examples: [weekly report, incident summary]
     tool: {component: "ext:studio:DocumentCreateComponent@official", params: {}}
     side_effect: files

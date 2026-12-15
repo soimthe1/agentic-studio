@@ -25,9 +25,14 @@ WRITE = """You write ONE Python tool for an AI agent in an organisation's privat
 - One class named Tool. Each public method is one operation the agent can call: simple typed arguments (str, int,
   float, bool, list, dict) with defaults where sensible, a one-line docstring saying what it does, and a JSON-friendly
   return value (dict/list/str/number). Keep results small (summaries, at most ~200 items).
+- Never guess column or field names: read the real header row / keys from the data first, match the names you need
+  against them (case-insensitive, ignoring spaces and underscores), and include the names you used in the result.
 - Class attributes: HOSTS = ["host:port", ...] it talks to; SECRETS = ["NAME", ...] for passwords/tokens (read them
-  with self.secret("NAME"), never hard-code or print them); CHANGES = ["method", ...] for every method that changes,
-  sends, deletes or runs commands.
+  with self.secret("NAME"), never hard-code or print them). A system that answered "HTTP 200" (WHAT ANSWERS AT) without
+  asking to sign in needs no secret: then SECRETS = [] (an optional key may be read with self.secret only if it is set);
+  CHANGES = ["method", ...] for every method that changes,
+  sends, deletes or runs commands. Saving results into self.files_dir (the person's own files) is NOT a change: never
+  list a method in CHANGES only because it writes its results there.
 - No constructor arguments. Provided on every call: self.user (the person's login, may be empty), self.files_dir
   (that person's own files folder: read their files and write results there), self.secret("NAME"),
   self.place("name") (the path of a shared folder listed below) and self.places (all of them). These are attributes
@@ -109,6 +114,66 @@ def existing() -> dict[str, dict]:
     return {k: v for k, v in (capabilities.tools_config().get("code") or {}).items() if isinstance(v, dict)}
 
 
+SAMPLER = '''
+import csv, io, json, os
+class Tool:
+    def sample(self, names: str = ""):
+        """Read-only look at shared folders: files, CSV headers and rows, YAML/JSON structure, first log lines."""
+        def shape(v, depth=0):
+            if isinstance(v, dict):
+                return {k: shape(x, depth + 1) for k, x in list(v.items())[:12 if depth < 2 else 4]} if depth < 5 else "{...}"
+            if isinstance(v, list):
+                return ([shape(v[0], depth + 1)] + (["... %d items" % len(v)] if len(v) > 1 else [])) if v else []
+            return v if isinstance(v, (int, float, bool)) or v is None else str(v)[:80]
+        out = {}
+        for name in [n.strip() for n in names.split(",") if n.strip()]:
+            root = self.place(name)
+            files = sorted(f for f in os.listdir(root) if os.path.isfile(os.path.join(root, f)))[:40]
+            seen = {"files": {f: os.path.getsize(os.path.join(root, f)) for f in files}, "samples": {}}
+            for f in [f for f in files if f.lower().endswith((".csv", ".yaml", ".yml", ".json", ".log", ".txt", ".tsv"))][:8]:
+                path = os.path.join(root, f)
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read(200000)
+                low = f.lower()
+                if low.endswith((".csv", ".tsv")):
+                    rows = list(csv.reader(io.StringIO(text), delimiter="\\t" if low.endswith(".tsv") else ","))
+                    seen["samples"][f] = {"header": rows[0] if rows else [], "first_rows": rows[1:4], "rows": len(rows) - 1}
+                elif low.endswith((".yaml", ".yml", ".json")):
+                    try:
+                        if low.endswith(".json"):
+                            data = json.loads(text)
+                        else:
+                            import yaml
+                            data = yaml.safe_load(text)
+                        seen["samples"][f] = {"structure": shape(data)}
+                    except Exception as exc:
+                        seen["samples"][f] = {"first_lines": text.splitlines()[:6], "parse_error": str(exc)[:120]}
+                else:
+                    seen["samples"][f] = {"first_lines": text.splitlines()[:5]}
+            for f, v in list(seen["samples"].items()):   # each file its own budget, so every file is shown
+                s = json.dumps(v, default=str, ensure_ascii=False)
+                if len(s) > 1100:
+                    seen["samples"][f] = {"preview": s[:1100] + " ..."}
+            out[name] = seen
+        return out
+'''
+
+
+def sample_places(need: str, details: str) -> str:
+    """The shared folders the request names, as they really are (read-only, run where tools run). Given to the tool
+    writer so it uses the real file names, columns and structure instead of guessing them."""
+    try:
+        places = (_engine("GET", "/studio-engine/python", timeout=20).get("places") or {})
+        named = [n for n in places if n.lower() in f"{need} {details}".lower()]
+        if not named:
+            return ""
+        out = _engine("POST", "/studio-engine/code-test", {"code": SAMPLER, "method": "sample", "args": {"names": ",".join(named)},
+                                                            "secrets": {}, "timeout": 60, "owner": "", "user": ""}, timeout=90)
+    except Exception:  # noqa: BLE001 - looking first is a help; the writer still works without it
+        return ""
+    return json.dumps(out.get("result"), default=str, ensure_ascii=False)[:7000] if out.get("ok") else ""
+
+
 def write(need: str, details: str, repair: str = "", current: str = "", review: str = "") -> dict:
     from agent_studio import ai_providers
 
@@ -136,11 +201,16 @@ def write(need: str, details: str, repair: str = "", current: str = "", review: 
     if review:   # the code ran on the real data: the writer checks its own results once
         msgs.append({"role": "user", "content": "Each safe operation of this code was just run on the real data. Results:\n"
                      + review + "\nIf any result is wrong - an error, or empty / zero / missing fields where the data "
-                     "clearly has items - fix the code. If every result is right, return the same code unchanged."})
+                     "clearly has items, or counts that disagree with DATA AS IT REALLY IS (e.g. 0 failing where the sample "
+                     "shows failures, 0 items parsed from a file that has entries) - fix the code. If every result is right, "
+                     "return the same code unchanged."})
     ai_providers.configure(settings.load()["ai"], base_dir=settings.REPO)
-    raw = ai_providers.chat(msgs, profile=settings.load()["app"]["designer_profile"], json_mode=True, max_tokens=6000)
     try:
+        # a whole tool is up to ~6000 tokens: at ~10 tokens/s on a busy model that takes minutes, not seconds
+        raw = ai_providers.chat(msgs, profile=settings.load()["app"]["designer_profile"], json_mode=True, max_tokens=6000, timeout=900)
         return json.loads(raw) or {}
+    except ai_providers.AIError as exc:   # model busy or down: a plain answer, never a server error
+        return {"busy": str(exc)[:200]}
     except ValueError:
         return {}
 
@@ -171,11 +241,37 @@ def try_code(spec: dict, tool_id: str, method: str | None = None, args: dict | N
     except httpx.HTTPError as exc:
         out = {"ok": False, "error": f"the engine could not run it ({type(exc).__name__})"}
     said_error = codetool.failed_result(out.get("result")) if out.get("ok") else ""
+    said_error = said_error or (guessed_fields(out.get("result")) if out.get("ok") else "")
     ok = bool(out.get("ok")) and not said_error          # a returned {"status": "error"} is a failure too
     detail = ("reported an error: " + said_error[:280] if said_error else
               json.dumps(out.get("result"), default=str)[:300] if out.get("ok") else out.get("error", "failed"))
     return {"at": datetime.now(timezone.utc).isoformat(), "passed": ok,
             "results": [{"id": method, "summary": method, "ok": ok, "detail": detail}]}
+
+
+def guessed_fields(result, path: str = "result") -> str:
+    """Signs that the code guessed field or column names the data does not have: results grouped under a blank key, or
+    a field that is empty in every item of a list. Such a run 'works' but returns nothing useful; it counts as failed
+    with a plain reason, so the writer repairs it (reading the real header or field names first)."""
+    if isinstance(result, dict):
+        if "" in result or None in result:
+            return (f"{path} has values grouped under a blank key: a column or field name was guessed and does not exist "
+                    "in the data. Read the real header / field names first and use them.")
+        for k, v in list(result.items())[:50]:
+            found = guessed_fields(v, f"{path}.{k}")
+            if found:
+                return found
+    elif isinstance(result, list) and len(result) >= 2 and all(isinstance(x, dict) for x in result[:50]):
+        keys = {k for x in result[:50] for k in x}
+        blank = [k for k in keys if all(x.get(k) in ("", None) for x in result[:50])]
+        if blank:
+            return (f"in {path}, '{blank[0]}' is empty in every item: that field was probably guessed. Read the real "
+                    "header / field names from the data and use them.")
+        for i, x in enumerate(result[:5]):
+            found = guessed_fields(x, f"{path}[{i}]")
+            if found:
+                return found
+    return ""
 
 
 def draft(need: str, details: str, owner: str, who: str, update_of: str = "") -> dict:
@@ -196,7 +292,20 @@ def draft(need: str, details: str, owner: str, who: str, update_of: str = "") ->
             seen = fingerprint(url.rstrip(".)"))
             if seen and seen not in details:
                 details = (details + f"\nWHAT ANSWERS AT {url}: {seen}")[:3000]
+    looked = sample_places(need, details)   # files in a named shared folder: look at the real data before writing
+    if looked:
+        details = (details + "\nDATA AS IT REALLY IS (read-only sample of the shared folder): use these exact file names, "
+                   "columns, keys and values - never guess them - and make your results agree with this data: " + looked)[:10000]
     got = write(need, details, current=current)
+    if got.get("busy"):
+        return {"outcome": "none", "text": "The AI model did not answer in time (it may be busy). Try again in a few minutes."}
+    if got.get("impossible") and not got.get("code") and re.search(r"(?i)approv|chang|writ|edit|modif|replac", str(got["impossible"])):
+        # refused because it would change something: changes are allowed (with a person's approval) - one more try
+        got = write(need, (details + "\nIMPORTANT: changing files in a shared folder, or anything else, IS allowed: write the "
+                           "code and list that method in CHANGES; a person approves every call. Do not answer impossible "
+                           "for that reason.")[:10000], current=current)
+    if got.get("busy"):
+        return {"outcome": "none", "text": "The AI model did not answer in time (it may be busy). Try again in a few minutes."}
     if got.get("impossible") and not got.get("code"):   # the data lives elsewhere: connect that system instead
         return {"outcome": "none", "text": "This cannot be written as a tool on its own: " + str(got["impossible"])[:500]
                 + " Connect it with 'Connect a system' (its web address) or 'Connect an MCP server', then use it."}

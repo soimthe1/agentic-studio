@@ -1,0 +1,205 @@
+# Question templates: the decisions an agent may need beyond its plan, asked only when they apply.
+# Each: id, stage, ask_if (all must hold; names are worked out from the plan and this installation - see
+# agent_studio/questions.py), question (en/ar), options (label + rule, the instruction the agent follows if chosen),
+# default (index), ask: true = the person must choose (a step to settle), false = a safe default shown and changeable.
+# A rule may also set preferences (prefs). Add a template here; no code change is needed.
+version: 1
+templates:
+  - id: on_missing
+    stage: data
+    ask_if: [several_tools]
+    question: {en: "If one source can't be read, what should it do?", ar: "إذا تعذرت قراءة أحد المصادر، ماذا يفعل؟"}
+    options:
+      - {label: "Answer with what it has and say what is missing", rule: "If a source cannot be read, answer with the others and say plainly which source is missing and why."}
+      - {label: "Stop and tell me", rule: "If any source cannot be read, do not answer partly: say which source failed and stop."}
+    default: 0
+    ask: false
+
+  - id: on_unavailable
+    stage: connectivity
+    ask_if: [unattended]
+    question: {en: "If a system is down when it runs, what then?", ar: "إذا كان أحد الأنظمة متوقفاً وقت التشغيل، فماذا بعد؟"}
+    options:
+      - {label: "Report it and try again next run", rule: "If a system does not answer, report that it was unreachable (never guess its state); the next run checks again."}
+      - {label: "Report it as a problem right away", rule: "If a system does not answer, treat that as a problem and say so first."}
+    default: 0
+    ask: false
+
+  - id: alert_filter
+    stage: activation
+    ask_if: [alert]
+    question: {en: "Which alerts should start it?", ar: "ما التنبيهات التي يجب أن تشغّله؟"}
+    options:
+      - {label: "Critical only", rule: "Act only on critical alerts; for any other alert, answer in one line that it was not critical."}
+      - {label: "Warning and critical", rule: "Act on warning and critical alerts; for informational alerts, answer in one line."}
+      - {label: "Every alert", rule: "Act on every alert you receive."}
+    default: 0
+    ask: true
+
+  - id: watch_what
+    stage: activation
+    ask_if: [watch]
+    question: {en: "What counts as new?", ar: "ما الذي يُعتبر جديداً؟"}
+    options:
+      - {label: "New items only", rule: "Report only items you have not reported before."}
+      - {label: "New and changed items", rule: "Report items you have not reported before and items whose state changed since your last look."}
+    default: 0
+    ask: false
+
+  - id: backfill
+    stage: activation
+    ask_if: [watch]
+    question: {en: "On its first look, what about items that are already there?", ar: "في أول مرة، ماذا عن العناصر الموجودة مسبقاً؟"}
+    options:
+      - {label: "List them once, then only new ones", rule: "On your first look, list what is there now once; afterwards only what is new."}
+      - {label: "Ignore them, only future ones", rule: "On your first look, only remember what is there (say how many); report only items that appear later."}
+    default: 0
+    ask: false
+
+  - id: overlap
+    stage: activation
+    ask_if: [schedule]
+    question: {en: "If a run is still going when the next one is due?", ar: "إذا كان التشغيل مستمراً عند موعد التالي؟"}
+    options:
+      - {label: "Skip the next one", rule: ""}
+      - {label: "Run it anyway", rule: ""}
+    default: 0
+    ask: false
+
+  - id: timezone
+    stage: activation
+    ask_if: [schedule_or_watch]
+    question: {en: "Which time zone should its times follow?", ar: "أي منطقة زمنية تتبع أوقاته؟"}
+    options:
+      - {label: "The organisation's", prefs: {timezone: "$org"}}
+      - {label: "UTC", prefs: {timezone: "UTC"}}
+      - {label: "Europe/Berlin", prefs: {timezone: "Europe/Berlin"}}
+      - {label: "Europe/London", prefs: {timezone: "Europe/London"}}
+      - {label: "Asia/Dubai", prefs: {timezone: "Asia/Dubai"}}
+    default: 0
+    ask: false
+
+  - id: depth
+    stage: thinking
+    ask_if: [several_tools]
+    question: {en: "How deep should it look?", ar: "ما مدى عمق البحث؟"}
+    options:
+      - {label: "Quick answer", prefs: {effort: quick}}
+      - {label: "Balanced", prefs: {effort: normal}}
+      - {label: "Thorough", prefs: {effort: deep}}
+    default: 1
+    ask: false
+
+  - id: unsure
+    stage: thinking
+    ask_if: [several_tools]
+    question: {en: "When it is not sure about a finding?", ar: "عندما لا يكون متأكداً من نتيجة؟"}
+    options:
+      - {label: "Say how sure it is", rule: "When a finding is uncertain, say so and what would confirm it; never present a guess as a fact."}
+      - {label: "Leave it out", rule: "Report only findings the tool results clearly support; leave uncertain ones out and say how many you left out."}
+    default: 0
+    ask: false
+
+  - id: report_style
+    stage: results
+    ask_if: [unattended]
+    question: {en: "How should each report look?", ar: "كيف يجب أن يبدو كل تقرير؟"}
+    options:
+      - {label: "Short summary", prefs: {detail: short}}
+      - {label: "Full report", prefs: {detail: report}}
+      - {label: "A table", prefs: {detail: table}}
+    default: 0
+    ask: false
+
+  - id: file_format
+    stage: results
+    ask_if: [makes_files, no_format_named]
+    question: {en: "Which file should it make?", ar: "ما نوع الملف الذي يجب أن يصنعه؟"}
+    options:
+      - {label: "Excel", rule: "Make the file as Excel (xlsx)."}
+      - {label: "PDF", rule: "Make the file as PDF."}
+      - {label: "Word", rule: "Make the file as Word (docx)."}
+      - {label: "CSV", rule: "Make the file as CSV."}
+      - {label: "JSON", rule: "Make the file as JSON."}
+    default: 0
+    ask: true
+
+  - id: save_to
+    stage: results
+    ask_if: [makes_files, shared_folders]
+    question: {en: "Where should the files go?", ar: "أين تُحفظ الملفات؟"}
+    options:
+      - {label: "My files in Agent Studio", rule: "Save files in the person's own files."}
+      - {label: "A shared folder", rule: "Save files in the shared folder named in the task; if none is named, in the person's own files."}
+    default: 0
+    ask: false
+
+  - id: file_exists
+    stage: results
+    ask_if: [makes_files, schedule]
+    question: {en: "Each run makes a new file. Keep them all?", ar: "كل تشغيل يصنع ملفاً جديداً. هل تحتفظ بها كلها؟"}
+    options:
+      - {label: "Yes, a new dated file each time", rule: "Name each file with today's date so earlier files stay."}
+      - {label: "Replace the previous one", rule: "Use the same file name every run (the newest replaces the previous)."}
+    default: 0
+    ask: false
+
+  - id: hide_people
+    stage: privacy
+    ask_if: [posts_results]
+    question: {en: "Should people's names or contact details appear in what it posts?", ar: "هل تظهر أسماء الأشخاص أو بيانات الاتصال فيما ينشره؟"}
+    options:
+      - {label: "No, leave them out", rule: "Never include people's names, e-mail addresses or phone numbers in your answer; refer to roles or teams."}
+      - {label: "Work names are fine", rule: "Work names and team names may appear; never private contact details."}
+    default: 0
+    ask: false
+
+  - id: web_sites
+    stage: connectivity
+    ask_if: [uses_web]
+    question: {en: "Which websites may it read?", ar: "ما المواقع التي يمكنه قراءتها؟"}
+    options:
+      - {label: "Official and well-known sources", rule: "Read only official vendor, government and well-known news sources; say which source each fact comes from."}
+      - {label: "Any public website", rule: "You may read any public website; say which source each fact comes from."}
+    default: 0
+    ask: false
+
+  - id: not_approved
+    stage: changes
+    ask_if: [has_changes]
+    question: {en: "If you don't approve a change?", ar: "إذا لم توافق على تغيير؟"}
+    options:
+      - {label: "Skip it and report", rule: "If a proposed change is not approved, do nothing to that system and say it was left as it was."}
+      - {label: "Propose another way", rule: "If a proposed change is not approved, suggest one safer alternative for approval, or leave it."}
+    default: 0
+    ask: false
+
+  - id: change_fails
+    stage: changes
+    ask_if: [has_changes]
+    question: {en: "If an approved change fails?", ar: "إذا فشل تغيير تمت الموافقة عليه؟"}
+    options:
+      - {label: "Stop, check and tell me", rule: "If an approved change fails, stop, check the system's real state, and report it; never retry a change without a new approval."}
+      - {label: "Propose a fix for approval", rule: "If an approved change fails, check the system's state and propose a recovery step for approval."}
+    default: 0
+    ask: false
+
+  - id: on_failure
+    stage: operations
+    ask_if: [unattended]
+    question: {en: "If a run fails?", ar: "إذا فشل التشغيل؟"}
+    options:
+      - {label: "Try once more, then tell me", rule: ""}
+      - {label: "Tell me right away", rule: ""}
+    default: 0
+    ask: false
+
+  - id: helpers_share
+    stage: helpers
+    ask_if: [has_helpers]
+    question: {en: "What may it pass to the other agents it uses?", ar: "ما الذي يمكنه تمريره للوكلاء الآخرين؟"}
+    options:
+      - {label: "Only what they need for the task", rule: "Give helper agents only the details their part of the task needs."}
+      - {label: "The whole task", rule: "You may give helper agents the whole task as the person wrote it."}
+    default: 0
+    ask: false

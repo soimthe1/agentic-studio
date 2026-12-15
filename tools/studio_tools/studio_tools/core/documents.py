@@ -1,6 +1,6 @@
 """DOCX / XLSX generation from an admin-provided template + data, written into the configured output folder.
 
-PDF is not offered: the engine image has no pure-python PDF *writer* (pypdf can only read/merge existing PDFs).
+PDF is written with reportlab (no template: title, the other fields, then the rows table).
 Templates use Jinja2 placeholders (``{{ name }}``) rendered in a sandbox; a paragraph or cell whose whole text is
 ``[[rows]]`` marks where the ``rows`` table goes (otherwise it is appended).
 """
@@ -14,7 +14,7 @@ from typing import Any
 
 from .errors import ConfigError, NotAllowed
 
-FORMATS = ("docx", "xlsx")
+FORMATS = ("docx", "xlsx", "pdf")
 ROWS_MARKER = "[[rows]]"
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_\-]+")
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
@@ -78,21 +78,44 @@ def _rows(data: dict[str, Any], max_rows: int) -> tuple[list[str], list[list[Any
 def generate(cfg: dict[str, Any], *, fmt: str, data: dict[str, Any], template: str | None = None,
              filename: str | None = None) -> dict[str, Any]:
     fmt = (fmt or "").lower()
-    if fmt == "pdf":
-        raise NotAllowed("PDF output is not available in v1 (no pure-python PDF writer in the engine image); "
-                         "use docx or xlsx")
     if fmt not in FORMATS:
         raise NotAllowed(f"format must be one of {FORMATS}")
     if not isinstance(data, dict):
         raise NotAllowed("data must be a JSON object")
     out_dir, tdir = _dirs(cfg)
-    tpl = _template(tdir, template, fmt)
+    tpl = _template(tdir, template, fmt) if fmt != "pdf" else None
     cols, rows = _rows(data, int(cfg.get("max_rows", 5000)))
     scalars = {k: v for k, v in data.items() if k != "rows"}
     path = _out_path(out_dir, filename, fmt)
-    (_docx if fmt == "docx" else _xlsx)(tpl, path, data, scalars, cols, rows)
+    {"docx": _docx, "xlsx": _xlsx, "pdf": _pdf}[fmt](tpl, path, data, scalars, cols, rows)
     return {"status": "written", "format": fmt, "path": str(path), "filename": path.name,
             "bytes": path.stat().st_size, "rows": len(rows)}
+
+
+# ------------------------------------------------------------------------------------------------- PDF
+
+
+def _pdf(tpl, path, data, scalars, cols, rows) -> None:
+    from xml.sax.saxutils import escape
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    st = getSampleStyleSheet()
+    cell = lambda v: Paragraph(escape("" if v is None else str(v)), st["BodyText"])  # noqa: E731
+    story = [Paragraph(escape(str(scalars.get("title", "Report"))), st["Title"])]
+    for k, v in scalars.items():
+        if k != "title":
+            story.append(Paragraph(f"<b>{escape(str(k))}</b>: {escape(str(v))}", st["BodyText"]))
+    if cols:
+        story.append(Spacer(1, 12))
+        t = Table([[cell(c) for c in cols]] + [[cell(v) for v in r] for r in rows], repeatRows=1)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+                               ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        story.append(t)
+    SimpleDocTemplate(str(path), pagesize=A4).build(story)
 
 
 # ------------------------------------------------------------------------------------------------- DOCX

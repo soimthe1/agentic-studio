@@ -11,6 +11,7 @@ import { Failed, Loading } from "../components/Status";
 import { useLoad } from "../components/useLoad";
 import { Journey } from "../components/Journey";
 import { PlanPanels, type Estimates } from "../components/PlanPanels";
+import { AgreementSteps } from "../components/AgreementSteps";
 import { Topbar } from "../components/Topbar";
 
 
@@ -47,7 +48,8 @@ export function Create() {
     if (!id) { setDesign(null); return; }
     designApi.get(id).then(setDesign).catch((e: Error) => setError(/not found/i.test(e.message) ? t("create2.goneDraft") : e.message));
   }, [id]);
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [design?.turns.length, busy]);
+  // scroll to the newest message only when the conversation grows (not on every click that saves a choice)
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [design?.turns.length, busy === "think"]);
 
   const prefsSeq = useRef(0);
 
@@ -155,6 +157,12 @@ export function Create() {
           </div>
         )}
 
+        {design && plan && prefs && (
+          <AgreementSteps design={design} busy={busy} send={send} setPrefs={setPrefs}
+            answer={async (q, v) => { const d = await run("think", () => designApi.answer(design.id, { [q]: v })); if (d) { setDesign(d); setAnswers({}); } }}
+            focusComposer={() => document.getElementById("describe")?.focus()}
+            confirm={async () => { const d = await run("prefs", () => designApi.confirm(design.id, design.spec_hash || "")); if (d) setDesign(d); }} />
+        )}
         {design && plan && prefs && !plan.refuse && (
           <PlanPanels design={design} cat={cat} estimates={estimates.data ?? null} busy={busy} answers={answers} setAnswers={setAnswers}
             submitAnswers={async () => { const d = await run("think", () => designApi.answer(design.id, Object.fromEntries(Object.entries(answers).filter(([, v]) => v)))); if (d) { setDesign(d); setAnswers({}); } }}

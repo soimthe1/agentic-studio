@@ -66,7 +66,7 @@ so.
 | `start` | start the engine container (Langflow), then API (uvicorn :8095, auto-reload) + UI (Vite :5195) in this window and open the browser. Ctrl+C stops API + UI (on a fresh copy runs setup first) |
 | `stop` | stop the dev servers and the engine container |
 | `status` | show the engine container and what is listening on the dev ports |
-| `logs` | follow the engine logs; `start` prints the API in its window, the UI goes to logs\ui.log |
+| `logs` | follow the engine logs; `start` writes the API to logspi.log and the UI to logs\ui.log |
 | `test` | tests against the running stack (pytest), frontend type check |
 | `seed` | apply the version-controlled catalog policy (config\policy\catalog.yaml) to the engine |
 | `docs` | synchronize the generated sections of docs\REFERENCE.md with the repository (scripts\docs.py) |
@@ -83,7 +83,7 @@ Non-secret settings: `config/config.yaml`; production values: `config/config.pro
 
 | Section | Keys | `__SET_ME__` in config.prod.yaml |
 |---|---|---|
-| `app` | `contract_files`, `public_url`, `port`, `frontend_dir`, `files_dir`, `contracts_dir`, `discover`, `failure_check_minutes`, `embed_origins`, `database`, `designer_profile` | `app.database.host`, `app.public_url` |
+| `app` | `recheck_hours`, `timezone`, `contract_files`, `public_url`, `port`, `frontend_dir`, `files_dir`, `contracts_dir`, `discover`, `failure_check_minutes`, `embed_origins`, `database`, `designer_profile` | `app.database.host`, `app.public_url` |
 | `engine` | `url`, `public_url`, `app_url`, `secret_env`, `console_admins` | `engine.app_url`, `engine.public_url` |
 | `ai` | `default`, `reasoning`, `ollama`, `media` | `ai.default.base_url`, `ai.media.base_url`, `ai.reasoning.base_url` |
 | `database` | `host`, `port`, `name`, `user`, `password_env` | `database.host` |
@@ -92,7 +92,7 @@ Non-secret settings: `config/config.yaml`; production values: `config/config.pro
 
 Other files in `config/` (read fresh, no restart needed):
 
-- `tools.yaml` - the tools' allowlist (sections: `apps`, `knowledge`, `notify`, `contracts_dir`, `files`, `web`, `documents`). Internet access for agents: `web.enabled` (currently `false`). Schema and examples: `tools/studio_tools/tools.example.yaml`.
+- `tools.yaml` - the tools' allowlist (sections: `apps`, `knowledge`, `notify`, `contracts_dir`, `files`, `places`, `code_tools`, `web`, `documents`). Internet access for agents: `web.enabled` (currently `false`). Schema and examples: `tools/studio_tools/tools.example.yaml`.
 - `capabilities.yaml` - 13 capabilities and 2 existing apps the Agent Designer knows.
 - `policy/catalog.yaml` - approved engine components, templates and model providers (applied by `dev.ps1 seed`).
 - `config.local-deploy.yaml` - local endpoints for `dev.ps1 deploy` only (never bundled).

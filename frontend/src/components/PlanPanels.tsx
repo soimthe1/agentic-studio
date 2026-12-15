@@ -3,7 +3,7 @@
 // Every option says what you get, what you don't, and how long it takes on THIS server now.
 import {
   ArrowRight, Bell, BrainCircuit, CalendarClock, CheckCircle2, ChevronDown, CircleSlash, Clock, Gauge, Hand, Lightbulb,
-  MessageSquare, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, XCircle, Zap, Eye,
+  MessageSquare, ShieldCheck, SlidersHorizontal, Sparkles, XCircle, Zap, Eye,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api } from "../api";
@@ -79,19 +79,7 @@ export function PlanPanels({ design, cat, estimates, busy, answers, setAnswers, 
           <p className={`notice ${plan.existing_app.fully_covered ? "warn" : "info"}`}><Lightbulb size={16} />
             <span><b>{cat.apps.find((a) => a.id === plan.existing_app!.id)?.name} {t("create2.alreadyDoes")}</b> {plan.existing_app.reason}</span></p>
         )}
-        {missingOnce(plan.missing).map((m) => (
-          <div key={m.need} className="notice warn"><Wrench size={16} /><div><b>{t("create2.noTool")}</b> <span>{m.need}</span>
-            {/* data that lives in another system (logs, tickets, inventory) cannot be written as code: that system is connected.
-                An action (read a PDF, check a certificate) can be written. */}
-            {m.kind !== "tool" && <p className="help">{t("create2.needsSystem")}</p>}
-            <div className="actions start">
-              <AutoTool need={m.need} send={send} />
-              {m.kind === "tool" && <WriteTool need={m.need} />}
-              {/* one system often covers every missing need ("read vulnerabilities" + "solve them"): ask for all of them */}
-              <Link className="btn" to={`/tools?need=${encodeURIComponent(plan.missing.map((x) => x.need).join("; "))}&design=${design.id}`}>{t("create2.createTool")}</Link>
-              <button className="btn ghost" onClick={() => send(`Continue without: ${m.need}`)}>{t("create2.skip")}</button>
-            </div></div></div>
-        ))}
+        {/* missing tools and systems: settled in the agreement steps above (one 'Get this tool' drawer) */}
         {plan.questions.length > 0 && (
           <div className="rp-questions">
             {plan.questions.map((q) => (
@@ -229,7 +217,8 @@ export function PlanPanels({ design, cat, estimates, busy, answers, setAnswers, 
               <p className="nc-estimate"><Clock /><span>{t("pp.estimate", { build: "10 s", test: secs(perRun + 5), run: secs(perRun), tools })}
                 {est && !est.available && <> <b className="warn-text">{t("pp.modelDown")}</b></>}</span></p>
               <p className="nc-check"><ShieldCheck /><span>{t(canChange ? "pp.safeChanges" : "pp.safeRead")}</span></p>
-              <button className="nc-create" disabled={!!busy || !prefs.capabilities.length} onClick={openReview}>
+              {design.ready === false && <p className="help warn-text">{t("agree.notYet")}</p>}
+              <button className="nc-create" disabled={!!busy || !prefs.capabilities.length || design.ready === false} onClick={openReview}>
                 <Sparkles />{design.agent_id ? t("create2.update") : t("pp.create")}<ArrowRight className="flip-rtl" />
               </button>
             </footer>
@@ -244,7 +233,7 @@ export function PlanPanels({ design, cat, estimates, busy, answers, setAnswers, 
 /** "Find it for me": Agent Studio reuses a tool that exists, or drafts and tests one from the system's own description
  *  (no code written). No known system covers it -> it asks for the system's address right here. Once the system is
  *  connected (an administrator's own request is connected at once), the plan is made again with it. */
-function AutoTool({ need, send }: { need: string; send: (text: string) => void }) {
+export function AutoTool({ need, send }: { need: string; send: (text: string) => void }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
@@ -271,18 +260,11 @@ function AutoTool({ need, send }: { need: string; send: (text: string) => void }
 }
 
 
-/** Missing tools as one need: one tool written for all of them ("response time; certificate expiry") instead of
- *  one tool per sentence the designer wrote. Missing systems and data stay separate. */
-function missingOnce<M extends { need: string; kind: string }>(missing: M[]): M[] {
-  const tools = missing.filter((m) => m.kind === "tool");
-  return tools.length < 2 ? missing
-    : [{ ...tools[0], need: tools.map((m) => m.need).join("; ") }, ...missing.filter((m) => m.kind !== "tool")];
-}
 
 
 /** "Write a tool": Agent Studio writes a Python tool for the need, tries it in the engine and lists its risks; an
  *  administrator reads the code and approves it on the Systems page (changes still ask a person on every call). */
-function WriteTool({ need }: { need: string }) {
+export function WriteTool({ need }: { need: string }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");

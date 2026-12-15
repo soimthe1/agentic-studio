@@ -51,7 +51,7 @@ def design(app, made, text: str) -> dict:
 
 
 def build_and_prove(app, made, d: dict) -> tuple[dict, dict]:
-    c = app.post(f"{V1}/designs/{d['id']}/create?allow_duplicate=true", timeout=300)   # duplicates are tested by the watchkeeper tests
+    c = app.post(f"{V1}/designs/{d['id']}/create?allow_duplicate=true&skip_agreement=true", timeout=300)   # duplicates are tested by the watchkeeper tests
     assert c.status_code == 200, c.text
     agent = c.json()["agent"]
     made[-1] = (d["id"], agent["id"])

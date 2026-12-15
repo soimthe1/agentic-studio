@@ -203,6 +203,9 @@ class Engine:
                 log.warning("run of %s failed (%s); trying again in %ss", agent_id, result.get("reply", "")[:80], pause)
                 await asyncio.sleep(pause)
             result = await self._run_once(agent_id, message, session_id, first=not pause)
+            if result["status"] == "failed" and result["reply"] == STEPS and FOCUS not in message:
+                message += FOCUS        # out of steps: once more, told to go straight to the answer
+                result = await self._run_once(agent_id, message, session_id, first=False)
             if result["status"] != "failed" or result["reply"] not in (MODEL_DOWN, NO_ANSWER):
                 break
         result.pop("asked", None)
@@ -368,6 +371,10 @@ def _detail(r: httpx.Response) -> str:
 
 MODEL_DOWN = "The AI model server could not be reached, so the agent could not think. Try again in a minute."
 NO_ANSWER = "The agent finished without an answer."
+STEPS = ("The agent needed more steps than its AI model allows in one run. Ask for less at a time, or use the "
+         "Fast thinking mode.")
+FOCUS = ("\n\n(Your last try ran out of steps. This time use at most 3 tool calls, choosing the most direct ones, then "
+         "answer with what they returned and say plainly what you could not check.)")
 TOO_MUCH = ("The agent read more data than its AI model can hold at once. Ask for less (for example one item, one source or only "
             "the problems), or use the model with the larger memory.")
 
@@ -390,8 +397,7 @@ def _plain_error(text: str) -> str:
     if "maximum context length" in text.lower() or "context_length_exceeded" in text.lower():
         return TOO_MUCH
     if "model call limits exceeded" in text.lower():
-        return ("The agent needed more steps than its AI model allows in one run. Ask for less at a time, or use the "
-                "Fast thinking mode.")
+        return STEPS
     if "does not exist" in text.lower() and "model" in text.lower():
         return "The AI model this agent uses is not available on the model server. An administrator must check the model name."
     return text.strip().splitlines()[0][:300]

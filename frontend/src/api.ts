@@ -84,6 +84,8 @@ export const api = {
   system: () => call<Health>("GET", "/system"),
   estimates: () => call<unknown>("GET", "/estimates"),
   tools: () => call<ToolsView>("GET", "/tools"),
+  recheck: () => call<{ results: Recheck[]; every_hours: number }>("GET", "/tools/recheck"),
+  recheckNow: () => call<{ results: Recheck[] }>("POST", "/tools/recheck"),
   mcpConnect: (agentId: string) => call<{ enabled: boolean; tool: string; url: string; settings: { json: unknown; curl: string } }>("GET", `/agents/${agentId}/mcp/connect`),
   mcpKeys: () => call<{ id: string; name: string; created_at: string; last_used_at: string | null }[]>("GET", "/mcp/keys"),
   mcpCreateKey: (label: string) => call<{ id: string; name: string; key: string }>("POST", "/mcp/keys", { label: label.slice(0, 60) }),
@@ -160,6 +162,8 @@ export function when(iso: string | null | undefined, lang: string): string {
 }
 
 // Skills: know-how cards (Build area). Agents get matching approved skills automatically.
+export type Recheck = { id: string; name: string; checked_at: string; status: "ok" | "changed" | "no_answer" | "unreachable" | "not_described";
+  gone: { operation: string; call: string }[]; agents?: string[]; detail?: string };
 export type SkillCard = { name: string; when_to_use: string; steps: string[]; output_format: string; tools: string[]; example: string };
 export type Skill = SkillCard & { id: string; version: number; approved_by: string; used_by: { id: string; name: string }[] };
 export type SkillRequest = { id: string; skill_id: string; status: "draft" | "approved" | "rejected"; spec: SkillCard & { requested_by: string }; updated_at: string };

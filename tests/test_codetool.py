@@ -71,3 +71,29 @@ def test_writer_instructions_fill_without_errors():
     # a stray { } in the instructions breaks every tool request with a server error
     text = codetools.WRITE.format(env="e", existing="x", places="p", internet="i", max_timeout=60)
     assert '{"status": "error"}' in text and "{env}" not in text
+
+
+def test_guessed_field_names_count_as_a_failed_try():
+    import sys
+    sys.path.insert(0, "backend")
+    from agent_studio.codetools import guessed_fields
+    assert "blank key" in guessed_fields({"rss": {"failing": {"": {"total_runs": 278}}}})
+    assert "empty in every item" in guessed_fields([{"name": "", "url": "a"}, {"name": "", "url": "b"}])
+    assert guessed_fields({"rss": {"failing": {"bbc": {"runs": 3}}}, "items": [{"name": "x"}, {"name": "y"}]}) == ""
+
+
+def test_the_writer_looks_at_the_named_shared_folder_first(monkeypatch):
+    import sys
+    sys.path.insert(0, "backend")
+    from agent_studio import codetools
+    calls = []
+
+    def fake_engine(method, path, body=None, timeout=120):
+        calls.append(path)
+        if path == "/studio-engine/python":
+            return {"places": {"news-aggregator": {"path": "/data/places/news-aggregator"}, "reports": {"path": "/x"}}}
+        return {"ok": True, "result": {"news-aggregator": {"samples": {"rss_health.csv": {"header": ["name", "success"]}}}}}
+    monkeypatch.setattr(codetools, "_engine", fake_engine)
+    seen = codetools.sample_places("check the health logs in the shared folder news-aggregator", "")
+    assert '"header": ["name", "success"]' in seen and calls[-1] == "/studio-engine/code-test"
+    assert codetools.sample_places("check SQL health", "") == ""          # no folder named: nothing read

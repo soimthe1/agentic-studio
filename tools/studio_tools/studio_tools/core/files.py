@@ -47,6 +47,17 @@ def resolve(owner: Any, name: str) -> Path:
     return p
 
 
+def shared(name: str) -> list[Path]:
+    """'<shared folder>/<file or pattern>' (e.g. 'news-aggregator/*.csv'): files read from a shared folder the
+    administrator connected (places.root). Never a path outside that folder."""
+    root = Path((load_config().get("places") or {}).get("root") or "/data/places").resolve()
+    place, _, pattern = str(name).strip().replace("\\", "/").partition("/")
+    folder = (root / place).resolve()
+    if not pattern or not place or folder.parent != root or not folder.is_dir() or ".." in pattern:
+        return []
+    return sorted(f for f in folder.glob(pattern) if f.is_file() and f.resolve().is_relative_to(folder))
+
+
 def describe(p: Path, **extra) -> dict[str, Any]:
     return {"status": "written", "file": p.name, "format": p.suffix.lstrip("."), "bytes": p.stat().st_size, **extra}
 
@@ -144,7 +155,10 @@ def archive(owner: Any, names: list[str], fmt: str, name: str | None) -> dict[st
     fmt = (fmt or "zip").lower()
     if fmt not in ARCHIVE_FORMATS:
         raise NotAllowed(f"format must be one of {ARCHIVE_FORMATS}")
-    files = [resolve(owner, n) for n in names if str(n).strip()]
+    files = []
+    for n in (str(n).strip() for n in names):
+        if n:
+            files += shared(n) if "/" in n.replace("\\", "/") and shared(n) else [resolve(owner, n)]
     if not files:
         raise NotAllowed("name at least one of your files to bundle")
     path = new_path(owner, name or "bundle", fmt)

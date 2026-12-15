@@ -104,22 +104,43 @@ def _int_literal(cls: ast.ClassDef, name: str) -> int | None:
 
 
 def _writes_own(fn: ast.FunctionDef, free_places: tuple | list = ()) -> bool:
-    """The method writes only where it may without asking: the person's own files folder (self.files_dir) or a
-    shared folder the administrator opened for free writing (self.place("<name>")) - and names no other path."""
-    own = False
+    """Every write in the method goes where it may without asking: the person's own files folder (self.files_dir) or a
+    shared folder the administrator opened for free writing (self.place("<name>")), directly or through a variable
+    made from one. Reading other folders does not matter; an absolute path of its own does (it could escape)."""
+    own_vars: set[str] = set()
+
+    def is_own(expr: ast.AST) -> bool:
+        for n in ast.walk(expr):
+            if isinstance(n, ast.Attribute) and n.attr == "files_dir" and isinstance(n.value, ast.Name) and n.value.id == "self":
+                return True
+            if isinstance(n, ast.Name) and n.id in own_vars:
+                return True
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "place" and n.args
+                    and isinstance(n.args[0], ast.Constant) and n.args[0].value in free_places):
+                return True
+        return False
+
     for n in ast.walk(fn):
-        if isinstance(n, ast.Attribute) and n.attr == "files_dir" and isinstance(n.value, ast.Name) and n.value.id == "self":
-            own = True
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "place":
-            arg = n.args[0].value if n.args and isinstance(n.args[0], ast.Constant) else None
-            if arg not in free_places:
-                return False
-            own = True
         if isinstance(n, ast.Constant) and isinstance(n.value, str):
-            s = n.value
-            if s.startswith(("/", "~", "\\\\")) or (len(s) > 2 and s[1] == ":" and s[2] in "\\/"):
-                return False          # an absolute path of its own: not provably inside the allowed folders
-    return own
+            v = n.value
+            if v.startswith(("/", "~", "\\\\")) or (len(v) > 2 and v[1] == ":" and v[2] in "\\/"):
+                return False
+    for _ in range(3):   # variables made from variables
+        for n in ast.walk(fn):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and is_own(n.value):
+                own_vars |= {t.id for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+    targets = []
+    for n in ast.walk(fn):
+        if not isinstance(n, ast.Call):
+            continue
+        name = _dotted(n.func)
+        if name in ("open", "io.open"):
+            mode = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == "mode"), None)
+            if isinstance(mode, ast.Constant) and any(m in str(mode.value) for m in "wax+") and n.args:
+                targets.append(n.args[0])
+        elif isinstance(n.func, ast.Attribute) and n.func.attr in ("write_text", "write_bytes", "mkdir", "touch"):
+            targets.append(n.func.value)
+    return bool(targets) and all(is_own(t) for t in targets)
 
 
 def _risks_in(node: ast.AST) -> list[dict]:

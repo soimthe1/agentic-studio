@@ -137,7 +137,7 @@ def profile(name: str = "default") -> dict:
         "model": str(merged.get("model", "")),
         "workflow": merged.get("workflow"),
         "suppress_thinking": bool(merged.get("suppress_thinking", True)),
-        "timeout": float(merged.get("timeout_seconds", 600 if provider == "comfyui" else 120)),
+        "timeout": float(merged.get("timeout_seconds", 600 if provider == "comfyui" else 300)),
         "api_key": os.environ.get(merged["api_key_env"], "") if merged.get("api_key_env") else "",
         "fallback": str(own.get("fallback") or ""),   # profile used when this one's server is unreachable
     }
@@ -253,21 +253,23 @@ def unreachable(exc: AIError) -> bool:
 
 
 def chat(messages: list[dict], profile: str = "default", *, json_mode: bool = False,
-         temperature: float | None = None, max_tokens: int | None = None) -> str:
+         temperature: float | None = None, max_tokens: int | None = None, timeout: float | None = None) -> str:
     """Send chat messages with the named profile and return the reply text. When the profile's server cannot be
     reached and the profile names a `fallback`, the fallback profile answers instead."""
     try:
-        return _chat(messages, profile, json_mode=json_mode, temperature=temperature, max_tokens=max_tokens)
+        return _chat(messages, profile, json_mode=json_mode, temperature=temperature, max_tokens=max_tokens, timeout=timeout)
     except AIError as exc:
         fb = globals()["profile"](profile)["fallback"]
         if not fb or isinstance(exc, AIDisabled) or not unreachable(exc):
             raise
-        return _chat(messages, fb, json_mode=json_mode, temperature=temperature, max_tokens=max_tokens)
+        return _chat(messages, fb, json_mode=json_mode, temperature=temperature, max_tokens=max_tokens, timeout=timeout)
 
 
 def _chat(messages: list[dict], profile: str, *, json_mode: bool, temperature: float | None,
-          max_tokens: int | None) -> str:
+          max_tokens: int | None, timeout: float | None = None) -> str:
     cfg = _text_profile(profile)
+    if timeout:   # a long answer (e.g. a whole tool's code) may need longer than the profile's usual wait
+        cfg = {**cfg, "timeout": max(float(cfg["timeout"]), timeout)}
     messages = one_system_first(messages)
     if cfg["provider"] == "ollama":
         payload: dict = {"model": cfg["model"], "messages": messages, "stream": False}

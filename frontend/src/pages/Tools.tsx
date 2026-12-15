@@ -9,6 +9,7 @@ import { useLoad } from "../components/useLoad";
 import { Topbar } from "../components/Topbar";
 import { CodeReview, Libraries } from "../components/CodeTools";
 import { McpServers } from "../components/McpServers";
+import { Drawer, DrawerChoices } from "../components/Drawer";
 import { OpPicker } from "../components/OpPicker";
 
 /** Reusable tools: systems Agent Studio can use, requests for new ones, and connecting a new system from its contract. */
@@ -18,8 +19,9 @@ export function Tools() {
   const need = params.get("need") || "";
   const back = params.get("design");
   const list = useLoad(api.tools);
-  const [open, setOpen] = useState(Boolean(need));
-  const [mcpOpen, setMcpOpen] = useState(false);
+  const rc = useLoad(api.recheck);
+  const [checking, setChecking] = useState(false);
+  const rcOf = Object.fromEntries((rc.data?.results ?? []).map((r) => [r.id, r]));
   const [start, setStart] = useState("");             // address handed over from Discover
   const [changing, setChanging] = useState<{ id: string; name: string; ops: string[] } | null>(null);   // a new version of a connected system
   async function remove(c: { id: string; name: string }) {
@@ -45,8 +47,9 @@ export function Tools() {
     try { setFound((await api.discover()).systems); } catch (e) { setMsg((e as Error).message); } finally { setLooking(false); }
   }
   const [busy, setBusy] = useState<string | null>(null);
-  const [writing, setWriting] = useState(params.get("write") === "1");
-  const [adding, setAdding] = useState(false);
+  type Stage = null | "choose" | "connect" | "discover" | "write" | "mcp";
+  // the Add drawer; a need handed over from Create opens it at the form
+  const [stage, setStage] = useState<Stage>(params.get("write") === "1" ? "write" : need ? "connect" : null);
   const [sysQ, setSysQ] = useState("");
   const [sysKind, setSysKind] = useState<"all" | "system" | "code" | "built_in">("all");
   type Sys = NonNullable<typeof list.data>["connected"][number];
@@ -116,52 +119,47 @@ export function Tools() {
   return (
     <>
       <Topbar title={<>{t("tools.title")}<small className="tech">{t("tech.tools")}</small></>} subtitle={t("tools.intro")}>
-        <button className="btn primary" aria-expanded={adding} onClick={() => setAdding(!adding)}><Plus size={16} aria-hidden="true" />{t("tools.add")}</button>
+        <button className="btn primary" aria-haspopup="dialog" onClick={() => setStage("choose")}><Plus size={16} aria-hidden="true" />{t("tools.add")}</button>
       </Topbar>
-      {adding && (
-        <section className="card add-tool" aria-label={t("tools.add")}>
-          <h2>{t("tools.addTitle")}</h2>
-          <div className="add-grid">
-            {([
-              ["connect", Plug, () => { setStart(""); setOpen(true); }],
-              ["discover", Radar, () => void discover()],
-              ["write", Wand2, () => setWriting(true)],
-              ["mcp", Boxes, () => setMcpOpen(true)],
-            ] as const).map(([k, Ico, go]) => (
-              <button key={k} type="button" className="add-option" disabled={k === "discover" && looking} onClick={() => { setAdding(false); go(); }}>
-                <Ico size={22} aria-hidden="true" />
-                <b>{t(`tools.addWays.${k}.title`)}</b>
-                <small>{k === "discover" && looking ? t("tools.discovering") : t(`tools.addWays.${k}.text`)}</small>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      {writing && <WriteTool need={need} onDone={() => { setWriting(false); list.reload(); }} />}
-      {found && (
-        <section className="card discover" style={{ marginBottom: 24 }}>
-          <h2>{t("tools.discovered")}</h2>
-          <p className="help">{t("tools.discoverHow")}</p>
-          {found.length === 0 && <Empty title={t("tools.discoverNoneTitle")} text={t("tools.discoverNoneText")} />}
-          <div className="list">
-            {found.map((d) => (
-              <div className="row" key={d.address}>
-                <span className="chip"><Icon name={d.found ? "catalog" : "database"} /></span>
-                <span className="txt">
-                  <b>{d.found ? d.title : d.address}</b>
-                  <small>{d.found ? `${d.address} · ${t("tools.reads", { n: d.reads })} · ${t("tools.changes", { n: d.changes })}` : d.detail}</small>
-                </span>
-                {d.found && (d.connected?.length
-                  ? <span className="badge ok">{t("tools.alreadyConnected", { id: d.connected.join(", ") })}</span>
-                  : <button className="btn primary" onClick={() => { setStart(d.address); setOpen(true); }}>{t("tools.makeTool")}</button>)}
+      <McpServers canConnect={!!list.data?.can_approve} open={false} onClose={() => undefined} part="list" />
+      {stage && (
+        <Drawer title={stage === "choose" ? t("tools.addTitle") : changing ? t("tools.change") + ": " + changing.name : t(`tools.addWays.${stage}.title`)}
+          subtitle={stage === "choose" ? undefined : need || undefined}
+          onBack={stage !== "choose" && !changing ? () => setStage("choose") : undefined}
+          onClose={() => { setStage(null); setChanging(null); }}>
+          {stage === "choose" && (
+            <DrawerChoices items={([["connect", Plug], ["discover", Radar], ["write", Wand2], ["mcp", Boxes]] as const).map(([k, Ico]) => ({
+              key: k, icon: <Ico size={22} />, title: t(`tools.addWays.${k}.title`), text: t(`tools.addWays.${k}.text`) }))}
+              onPick={(k: Exclude<Stage, null | "choose">) => { if (k === "connect") setStart(""); if (k === "discover") void discover(); setStage(k); }} />
+          )}
+          {stage === "connect" && <Connect embedded key={start + (changing?.id ?? "")} start={start} need={need} updateOf={changing?.id} keepName={changing?.name}
+            preselect={changing?.ops} onDone={() => { setStage(null); setChanging(null); list.reload(); }} back={back} />}
+          {stage === "write" && <WriteTool embedded need={need} onDone={() => { setStage(null); list.reload(); }} />}
+          {stage === "mcp" && <McpServers canConnect={!!list.data?.can_approve} open onClose={() => setStage(null)} part="form" />}
+          {stage === "discover" && (
+            <div className="drawer-stage discover">
+              <p className="help">{looking ? t("tools.discovering") : t("tools.discoverHow")}</p>
+              {found && found.length === 0 && <Empty title={t("tools.discoverNoneTitle")} text={t("tools.discoverNoneText")} />}
+              <div className="list">
+                {(found ?? []).map((d) => {
+                  const body = (<>
+                    <span className="chip"><Icon name={d.found ? "catalog" : "database"} /></span>
+                    <span className="txt">
+                      <b>{d.found ? d.title : d.address}</b>
+                      <small>{d.found ? `${d.address} · ${t("tools.reads", { n: d.reads })} · ${t("tools.changes", { n: d.changes })}` : d.detail}</small>
+                    </span>
+                  </>);
+                  if (d.found && !d.connected?.length)   // the whole row connects it
+                    return (<button type="button" className="row row-action" key={d.address} onClick={() => { setStart(d.address); setStage("connect"); }}>
+                      {body}<span className="btn primary">{t("tools.makeTool")}</span></button>);
+                  return (<div className="row" key={d.address}>{body}
+                    {d.found && <span className="badge ok">{t("tools.alreadyConnected", { id: d.connected!.join(", ") })}</span>}</div>);
+                })}
               </div>
-            ))}
-          </div>
-        </section>
+            </div>
+          )}
+        </Drawer>
       )}
-      <McpServers canConnect={!!list.data?.can_approve} open={mcpOpen} onClose={() => setMcpOpen(false)} />
-      {open && <Connect key={start + (changing?.id ?? "")} start={start} need={need} updateOf={changing?.id} keepName={changing?.name} preselect={changing?.ops}
-        onDone={() => { setOpen(false); setChanging(null); list.reload(); }} back={back} />}
       {msg && <p className="notice err" role="alert">{msg}</p>}
       {list.loading && <Loading />}
       {list.error && <Failed message={list.error} retry={list.reload} />}
@@ -171,6 +169,11 @@ export function Tools() {
           <section className="card">
             <div className="sys-head">
               <h2>{t("tools.connected")} <small>{list.data.connected.length}</small></h2>
+              {list.data.can_approve && (
+                <button className="btn ghost" disabled={checking} title={t("recheck.hint", { h: rc.data?.every_hours ?? 24 })}
+                  onClick={async () => { setChecking(true); try { await api.recheckNow(); rc.reload(); } finally { setChecking(false); } }}>
+                  {checking ? t("recheck.checking") : t("recheck.now")}</button>
+              )}
               {list.data.connected.length > 6 && (
                 <div className="op-bar">
                   <label className="op-search">
@@ -199,12 +202,22 @@ export function Tools() {
                     <button className="btn ghost sys-ideas" onClick={() => showIdeas(c.id)} aria-expanded={ideas?.tool === c.id}>{t("tools.ideas")}</button>
                     {c.managed && <button className="btn ghost sys-ideas" disabled={busy === c.id} title={t("tools.changeHint")}
                       onClick={() => c.kind === "code" ? void changeCode(c)
-                        : (setChanging({ id: c.id, name: c.name, ops: [...c.reads, ...c.changes] }), setStart(c.base_url || ""), setOpen(true))}>
+                        : (setChanging({ id: c.id, name: c.name, ops: [...c.reads, ...c.changes] }), setStart(c.base_url || ""), setStage("connect"))}>
                       {busy === c.id ? t("code.writing") : t("tools.change")}</button>}
                     {c.managed && list.data!.can_approve && <button className="icon-btn danger" title={t("tools.remove")} aria-label={`${t("tools.remove")} ${c.name}`} onClick={() => remove(c)}><Trash2 size={16} /></button>}
                   </header>
                   <small>{c.kind === "code" ? `${t("code.writtenByAi")} · ` : ""}{c.built_in ? t("tools.builtIn") : `${t("tools.reads", { n: c.reads.length })} · ${t("tools.changes", { n: c.changes.length })}`}{c.version ? ` · v${c.version}` : ""}{c.risk_level ? ` · ${t(`code.risk.${c.risk_level}`)}` : ""}</small>
                   <small dir="auto">{c.used_by.length ? t("tools.usedBy", { list: c.used_by.map((a) => a.name).join(", ") }) : t("tools.unused")}</small>
+                  {rcOf[c.id] && rcOf[c.id].status !== "ok" && rcOf[c.id].status !== "not_described" && (
+                    <div className={`notice ${rcOf[c.id].status === "no_answer" ? "info" : "warn"}`}>
+                      <span dir="auto">
+                        {rcOf[c.id].status === "changed" && t("recheck.changed", { n: rcOf[c.id].gone.length, list: rcOf[c.id].gone.map((g) => g.call).join(", ") })}
+                        {rcOf[c.id].status === "changed" && (rcOf[c.id].agents?.length ?? 0) > 0 && <> {t("recheck.agents", { list: rcOf[c.id].agents!.join(", ") })}</>}
+                        {(rcOf[c.id].status === "no_answer" || rcOf[c.id].status === "unreachable") && t(`recheck.${rcOf[c.id].status}`)}
+                      </span>
+                    </div>
+                  )}
+                  {rcOf[c.id] && <small className="help">{t("recheck.last", { when: new Date(rcOf[c.id].checked_at).toLocaleString() })}</small>}
                   {c.sign_in && <SignIn tool={c.id} state={c.sign_in} onSaved={list.reload} />}
                   {c.sign_in && <MySignIn tool={c.id} state={c.sign_in} admin={!!list.data!.can_approve && !!c.managed} onSaved={list.reload} />}
                   {ideas?.tool === c.id && (
@@ -229,8 +242,9 @@ export function Tools() {
   );
 }
 
-function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect }: { need: string; onDone: () => void; back: string | null; start?: string;
-  updateOf?: string; keepName?: string; preselect?: string[] }) {
+export function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect, embedded }: { need: string; onDone: () => void; back: string | null; start?: string;
+  updateOf?: string; keepName?: string; preselect?: string[]; embedded?: boolean }) {
+  const frame = embedded ? "drawer-stage" : "card inner";   // inside a drawer: no card of its own
   const { t } = useTranslation();
   const [address, setAddress] = useState(start);
   const [what, setWhat] = useState(need);
@@ -296,7 +310,7 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
 
   if (sent) {
     return (
-      <section className="card inner" role="status" style={{ marginBottom: 24 }}>
+      <section className={frame} role="status" style={embedded ? undefined : { marginBottom: 24 }}>
         <h2>{t("tools.sentTitle")}</h2>
         <p>{t("tools.sentText")}</p>
         <div className="actions start">
@@ -310,8 +324,8 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
   const group = (kind: LearnedOp["kind"]) => learned!.operations.filter((o) => o.kind === kind);
   const count = learned ? learned.operations.filter((o) => picked[o.id]).length : 0;
   return (
-    <section className="card inner connect" style={{ marginBottom: 24 }}>
-      <h2>{t("tools.connectTitle")}</h2>
+    <section className={`${frame} connect`} style={embedded ? undefined : { marginBottom: 24 }}>
+      {!embedded && <h2>{t("tools.connectTitle")}</h2>}
       <form onSubmit={read} className="grid cols-2">
         <div className="field">
           <label htmlFor="addr">{t("tools.address")}</label>
@@ -378,7 +392,7 @@ function Connect({ need, onDone, back, start = "", updateOf, keepName, preselect
 
 /** "Write a tool": describe what it must do in plain words; Agent Studio writes the Python, lists its risks, tries it
  *  and puts it under "Waiting for a decision" for an administrator to read and approve. */
-function WriteTool({ need, onDone }: { need: string; onDone: () => void }) {
+function WriteTool({ need, onDone, embedded }: { need: string; onDone: () => void; embedded?: boolean }) {
   const { t } = useTranslation();
   const [what, setWhat] = useState(need);
   const [details, setDetails] = useState("");
@@ -391,8 +405,8 @@ function WriteTool({ need, onDone }: { need: string; onDone: () => void }) {
     try { setSaid((await api.codeDraft(what.trim(), details.trim())).text); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   }
   return (
-    <section className="card inner" style={{ marginBottom: 24 }}>
-      <h2>{t("code.writeTitle")}</h2>
+    <section className={embedded ? "drawer-stage" : "card inner"} style={embedded ? undefined : { marginBottom: 24 }}>
+      {!embedded && <h2>{t("code.writeTitle")}</h2>}
       <p className="help">{t("code.writeLead")}</p>
       {said ? (
         <>

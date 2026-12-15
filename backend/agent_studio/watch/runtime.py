@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+from agent_studio import director
 
 GRACE = timedelta(minutes=30)
 
@@ -31,7 +32,7 @@ def _field(spec: str, value: int, low: int) -> bool:
     return False
 
 
-def previous_fire(cron: str, now: datetime, tz: str = "Asia/Dubai", horizon_days: int = 35) -> datetime | None:
+def previous_fire(cron: str, now: datetime, tz: str = "UTC", horizon_days: int = 35) -> datetime | None:
     """Most recent time a 5-field cron fired at or before now (minute resolution; ponytail: brute-force walk
     of at most horizon_days minutes, ~50k checks; swap for croniter if schedules ever need more)."""
     try:
@@ -53,7 +54,7 @@ def health(runs: list[dict], prefs: dict | None, now: datetime | None = None) ->
     """runs: this agent's runs, newest first: [{"last_at": iso, "error": bool}]."""
     now = now or datetime.now(timezone.utc)
     if not runs:
-        due = prefs and prefs.get("trigger") in ("schedule", "watch") and prefs.get("cron") and previous_fire(prefs["cron"], now, prefs.get("timezone") or "Asia/Dubai")
+        due = prefs and prefs.get("trigger") in ("schedule", "watch") and prefs.get("cron") and previous_fire(prefs["cron"], now, prefs.get("timezone") or director.org_timezone())
         return {"status": "not_run_yet", "reason": "waiting for its first scheduled run" if due is None or not due else "not run yet",
                 "last_run_at": None, "recent_ok": 0, "recent_failed": 0}
     recent = runs[:5]
@@ -65,7 +66,7 @@ def health(runs: list[dict], prefs: dict | None, now: datetime | None = None) ->
     if failed >= 2:
         return {**out, "status": "needs_attention", "reason": f"{failed} of its last {len(recent)} runs failed"}
     if prefs and prefs.get("trigger") in ("schedule", "watch") and prefs.get("cron"):
-        due = previous_fire(prefs["cron"], now, prefs.get("timezone") or "Asia/Dubai")
+        due = previous_fire(prefs["cron"], now, prefs.get("timezone") or director.org_timezone())
         last_at = datetime.fromisoformat(last["last_at"].replace("Z", "+00:00"))
         if due and now - due > GRACE and last_at < due - GRACE:
             return {**out, "status": "needs_attention", "reason": "a scheduled run did not happen"}

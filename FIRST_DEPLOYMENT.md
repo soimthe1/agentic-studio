@@ -219,6 +219,9 @@ The studio app is light; the work happens in the engine (agent runs) and, above 
 | Department, a few thousand people | 8 CPU, 16 GB RAM | raise `langflow.workers` (engine processes) to 4; PostgreSQL on its own server |
 | Organisation, tens of thousands of people | 16+ CPU, 32+ GB RAM, or several engine hosts | engine workers to match CPUs; a load balancer in front of the engine replicas; PostgreSQL sized for the run history |
 
+- **Model requirement:** an instruction-following model of at least the Qwen3.8 27B class (FP8 is fine), with a
+  context of at least 64k tokens (vLLM `--max-model-len 65536`; 32k overflows on agents that read large data), served OpenAI-compatible (vLLM). Measured on that class: about 9 in 10 plain-language requests are
+  planned right first time; the person confirms or adjusts the plan card before building. Smaller models plan worse.
 - **Model servers set the real limit:** every agent step is a model call. Plan model capacity from the number of
   runs per hour, not from the number of people. Configure a `fallback` model profile so agents keep working when one
   server is down.

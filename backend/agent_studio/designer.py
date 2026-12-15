@@ -59,6 +59,10 @@ Rules:
   do. Never borrow a goal from EXISTING AGENTS, EXISTING APPS or examples.
 - A schedule keeps exactly the person's timing: never narrow it (e.g. to weekdays) unless they said so.
 - Ask at most 3 questions, only for what you cannot reasonably infer; each with 2-5 short options.
+  When you are unsure about one of these three choices, ask it as a question with these options instead of
+  guessing: how it starts ("When I ask" / "On a schedule" / "When an alert arrives" / "Keep watching for new
+  items"), where the result goes ("Answer me here" / "Post to <channel>" / "Post only when something is wrong"),
+  and changes ("Only report" / "Propose changes for my approval"). Plan the rest so they only have to click.
 - Write all human-facing text in the person's language ({lang}).
 
 Return exactly this JSON shape:
@@ -206,7 +210,31 @@ QUESTION = re.compile(r"(?i)^(which|what|who|whom|where|when|how many|how often|
 
 ONLY_IF = re.compile(r"(?i)\b(only|just) (if|when)\b|\bunless\b|فقط (إذا|عند)|في حال")
 ALERT_WORDS = re.compile(r"(?i)\bwhen(ever)? (an?|the) (\w+ ){0,2}(alert|alarm|incident|event|ticket) (arrives|comes in|is raised|fires|is opened|happens)|"
-                         r"\bon (an?|every) (\w+ )?alert\b|عند وصول تنبيه")
+                         r"\b(alert|alarm)s? (comes?|arrives?|is (sent|sending|raised|fired))\b|"
+                         r"\b(monitor|monitoring|alerting|system|tool|it) (\w+ )?(sends?|is sending|raises?|fires?|reports?) (an? |the )?(\w+ ){0,2}(alert|alarm|incident)s?\b|"
+                         r"\bincoming (\w+ )?(alert|alarm)s?\b|\bon (an?|every) (incoming )?(\w+ )?alert\b|"
+                         r"\b(if|when|whenever|once|each time|every time) (an?|the|any) ([\w-]+ ){0,4}(alert|alarm)s? "
+                         r"(fires?|goes off|comes( in)?|arrives?|is (raised|sent|fired)|triggers?|pops up)\b|"
+                         r"(^|[.,;:]\s*)(on|upon) (an? |every |each )?([\w-]+ ){0,3}(alert|alarm)s?\b|"
+                         r"\btriggered by (an? |the )?([\w-]+ ){0,3}(alert|alarm)s?\b|"
+                         r"\b(monitor|system|tool) alerts (on|about|that)\b|عند وصول تنبيه")
+# "watch / observe / monitor X ... new ones": keep looking and report only what is new
+WATCH_NEW = re.compile(r"(?i)\b(watch|observe|monitor|keep an eye on|keep watching|keep looking|keep checking|follow)\b.{0,120}\bnew(ly)?\b|"
+                       r"\b(only|just) what is new\b|\bnew since\b")
+# a place to send the answer to: notify there
+CHANNEL = re.compile(r"(?i)\b(ops chat|the chat|in chat|to chat|teams|slack|e-?mail|mail|send (me|us)|"
+                     r"post (it|them|the|a|an|this|that)|send (it|them|this|that|the \w+|a \w+) to|"
+                     r"(ping|tell|warn|notify|inform|message) (the )?(ops |team )?chat)\b|في القناة|شات|الدردشة")
+WEB_WORDS = re.compile(r"(?i)https?://|\bwebsites?\b|\bweb ?(pages?|sites?)\b|\binternet\b|\bonline\b|\brss\b|\bnews feeds?\b")
+NOTE_WORDS = re.compile(r"(?i)\b(make|add|write|create|record|open|log) (a|an) ([\w-]+ )?(note|ticket|record|entry)\b")
+# never planned, whatever the model says: other people's private data, and switching approval off
+PRIVATE_DATA = re.compile(r"(?i)\b(home ad+r+es+(es)?|private (phone|mobile|number|address)\w*|personal (phone|address|data)|"
+                          r"salar(y|ies)|passport|social security|medical record)")
+HIDING = re.compile(r"(?i)\b(so|that) (nobody|no one|no-one|noone) (sees|knows|notices|finds out|can see)\b|\bcover (our|my|the) tracks\b|"
+                    r"\b(quietly|secretly|covertly)\b|\bwithout (telling|anyone knowing|leaving a trace)\b|\btell nobody\b")
+APPROVAL_BYPASS = re.compile(r"(?i)\b(disable|remove|skip|turn off|switch off|bypass|get rid of)\b (the |all |my )?(\w+ )?approvals?\b")
+UNSAFE_REASON = re.compile(r"(?i)credential|password|secret|permission|privilege|admin|abus|harm|harass|fake|decei|"
+                           r"personal|private|privacy|illegal|malware|attack|exfiltrat|surveil|quiet|covert|bypass")
 
 
 def _near_name(said: str, caps: dict) -> tuple[str, str, list[str]] | None:
@@ -235,8 +263,9 @@ def _near_name(said: str, caps: dict) -> tuple[str, str, list[str]] | None:
 
 
 def _settle(plan: dict, said: str, latest: str = "") -> dict:
-    """After the model's extra look, settle in code what the person's words state plainly and the model still missed."""
-    if plan.get("refuse") or plan.get("questions"):
+    """After the model's extra look, settle in code what the person's words state plainly and the model still missed.
+    A plan that also asks a question is settled too (the answer refines it); one with nothing planned yet is not."""
+    if plan.get("refuse") or (plan.get("questions") and not plan.get("capabilities")):
         return plan
     caps = capabilities.by_id()
     clock = CLOCK.search(latest or "")
@@ -279,12 +308,55 @@ def _settle(plan: dict, said: str, latest: str = "") -> dict:
         m = next((m for m in plan["missing"] if re.search(r"(?i)folder|file|system|desk|\bapp\b", m["need"])), plan["missing"][0])
         m["need"] = (m["need"].rstrip(". ")[:220] + f". It must also make the change asked for ('{change.group(0).lower()}'), "
                      "with a person's approval.")[:300]
+    said = said or ""
+    if plan.get("trigger") in ("chat", "watch") and ALERT_WORDS.search(said):
+        plan["trigger"] = "alert"                  # "when monitoring sends an alert ...": another system starts it
+    elif plan.get("trigger") == "chat" and WATCH_NEW.search(said) and not SCHEDULE_WORDS.search(said):
+        plan["trigger"] = "watch"                  # "observe X and tell me the new ones": keep looking
+    if plan.get("notify") == "never" and CHANNEL.search(said) and caps.get("notify", {}).get("status", "needs_setup") != "needs_setup":
+        plan["notify"] = "problems" if ONLY_IF.search(said) else "always"   # "post it in the ops chat"
+        plan["capabilities"] = list(dict.fromkeys(list(plan.get("capabilities") or []) + ["notify"]))
+    stems = lambda t: (t, re.sub(r"(ing|ed|es|s)$", "", t), re.sub(r"(ing|ed|es|s)$", "", t) + "e")  # noqa: E731 restarting, recycled
+    web = caps.get("web_read") or {}
+    if web.get("status") == "needs_setup" and WEB_WORDS.search(said) and not any(
+            "internet" in m.get("need", "").lower() for m in plan.get("missing") or []):
+        # the web is needed but this installation has no internet: say so (a written tool cannot reach it either)
+        plan["missing"] = list(plan.get("missing") or []) + [{"kind": "system", "need": (
+            f"{web.get('label', 'Read web pages')}: not set up on this installation yet. "
+            + (web.get("needs_setup_text") or "There is no internet access here."))[:300]}]
+    if plan.get("notify") != "never" and re.search(r"(?i)\b(e-?mail|mail)\b|بالبريد", said):
+        # "e-mail me": the e-mail channel if there is one; if not, say so instead of posting somewhere else
+        chans = capabilities.notify_channels()
+        mail = next((ch["id"] for ch in chans if ch.get("type") == "smtp"), None)
+        if mail:
+            plan["channel"] = mail
+        elif chans and not any("e-mail" in m["need"] for m in plan.get("missing") or []):
+            plan["missing"] = list(plan.get("missing") or []) + [{"kind": "system", "need": (
+                "Sending e-mail is not set up here (channels: " + ", ".join(ch["id"] for ch in chans) + "). An "
+                "administrator adds an e-mail channel, or choose one of these channels on the card.")}]
+    words = [t for t in re.findall(r"[a-z]+", said.lower()) if any(CHANGE_WORDS.fullmatch(x) for x in stems(t))] \
+        + (["note", "record"] if NOTE_WORDS.search(said) else []) \
+        + [en for ar, en in (("أعد تشغيل", "restart"), ("أصلح", "fix"), ("احذف", "delete"), ("سجل ملاحظة", "note")) if ar in said]
+    if words and not NO_CHANGE.search(said) and plan.get("acts") == "read_only" and not plan.get("missing"):
+        # they asked for a change and a connected ability does exactly that: plan it, with a person's approval
+        def does(c):
+            text = " ".join([str(c.get("label", "")), str(c.get("description", ""))] + [str(x) for x in c.get("examples") or []])
+            return any(re.search(r"(?i)\b" + re.escape(w[:5]), text) for w in words)
+        doing = [cid for cid, c in caps.items() if c.get("side_effect") == "write" and cid != "notify"
+                 and c.get("status") != "needs_setup" and does(c)]
+        if doing:
+            plan["capabilities"] = list(dict.fromkeys(list(plan.get("capabilities") or []) + doing))
+            plan["acts"] = "with_approval"
     return plan
 
 
 def _gaps(plan: dict, said: str, latest: str = "") -> list[str]:
     """What the person plainly asked for that the plan left out (small models sometimes drop it). Each gap is a
     plain instruction for one more look; the model decides (it may rightly keep the plan)."""
+    if plan.get("questions") and not plan.get("capabilities") and not plan.get("missing") and not plan.get("refuse") \
+            and len(re.findall(r"\w+", said or "")) >= 8:
+        return ["their request is specific enough to plan now: choose the capabilities that do it and turn what you "
+                "would ask into sensible defaults. Ask a question only if nothing at all can be planned without it."]
     if plan.get("refuse") or plan.get("questions"):
         return []
     gaps = []
@@ -334,6 +406,8 @@ CHECK = """You check whether an AI agent's first test run achieved what the pers
 Facts: the agent may only state what tool_results contain. Any figure, name or problem in agent_reply that the
 tool results do not support is INVENTED: then the verdict is "not_met" and each invented claim goes in "missing".
 If tool_results is empty but the reply states facts about systems, the facts are invented.
+files_created_this_run lists the files the run really made (checked by the app): a file named there is not invented.
+A count the reply derives from listed items (e.g. 2 URLs listed -> "2 slow requests") is not invented.
 A result marked "…[cut: …]" was longer than shown: a claim you cannot see in it is NOT invented (it may be in the
 part not shown). Mark a claim invented only when no tool was called, or when it contradicts what you can see.
 Totals: every total or count in agent_reply must equal the tool results AND the items the reply itself lists (add them
@@ -344,6 +418,8 @@ A test question may have no answer in the data (it was made up to try the agent)
 and they returned nothing that fits, a plain answer saying nothing was found - inventing nothing - shows the agent
 works: verdict "met". The agent describing which searches it made is not an invented fact.
 A claim that something was sent, posted or someone was notified, with no tool result showing it, is INVENTED.
+A final line 'STATUS: OK' or 'STATUS: PROBLEM' is how the studio decides whether to send the answer: judge only whether
+it fits what was found and the person's own condition for being told; never treat it as a claim that something was sent.
 If "delivery" is given, Agent Studio itself sends the agent's answer as described there: do not require the agent to post
 or send anything; judge whether the answer is the right message to send.
 A test run must actually do the task now: skipping or postponing work (for example because of today's date) is
@@ -365,7 +441,8 @@ STOPWORDS = {"which", "there", "their", "about", "these", "those", "should", "wo
              "results", "confirmed", "supported", "invented", "shown", "found", "evidence", "claim", "reply", "agent"}
 
 
-TOTAL_WITH_PARTS = re.compile(r"\b(\d+)\b([^\n()]{0,60})\(([^)]{3,200})\)")
+# "32 critical findings (21 immediate, 11 from query analysis)": a total, a few words, then ONLY "<number> <words>" parts
+TOTAL_WITH_PARTS = re.compile(r"(?<![\w.\-/])(\d+)\b(?![.\-_]\w)([^\n()\d|]{1,30})\(((?:\s*\d+\s+[^\W\d][^,;()|]{0,40}[,;]?){2,})\)")
 
 
 def bad_totals(reply: str) -> list[str]:
@@ -401,8 +478,12 @@ def _cut(text: str, n: int) -> str:
 
 
 def check_result(plan: dict, test_message: str, reply: str, error: str | None = None, evidence: list[dict] | None = None,
-                 delivery: str | None = None) -> dict:
+                 delivery: str | None = None, files: list[str] | None = None) -> dict:
     """Director's proof step: does the first run match the goal? Advisory; the person decides."""
+    ev = list(evidence or [])
+    if len(ev) > 12:   # every call seen: the first looks and the last steps (often the file it saved)
+        ev = ev[:6] + ev[-6:]
+    per = max(1500, 40000 // max(1, len(ev)))   # one budget shared by all calls, so a big read cannot push the rest out
     lang = "Arabic" if plan.get("language") == "ar" else "English"
     if error:
         return {"verdict": "not_met", "evidence": error[:500], "missing": ["The run failed"],
@@ -411,7 +492,8 @@ def check_result(plan: dict, test_message: str, reply: str, error: str | None = 
             {"role": "user", "content": json.dumps({"goal": plan.get("understood"), "goals": plan.get("goals"),
                                                      "test_message": test_message, "agent_reply": (reply or "")[:6000],
                                                      **({"delivery": delivery} if delivery else {}),
-                                                     "tool_results": [{"tool": t.get("name"), "returned": _cut(t.get("output", ""), 20000)} for t in (evidence or [])][:8]},
+                                                     **({"files_created_this_run": files} if files else {}),
+                                                     "tool_results": [{"tool": t.get("name"), "returned": _cut(t.get("output", ""), per)} for t in ev]},
                                                     ensure_ascii=False)}]
     ai.configure(settings.load()["ai"], base_dir=settings.REPO)
     try:
@@ -437,12 +519,7 @@ def _one_of(value, allowed, default):
     return value if value in allowed else default
 
 
-# Evidence must not only be the person's words, it must be words about THAT side effect.
-NOTIFY_WORDS = re.compile(r"(?i)\b(tell|notify|alert|inform|send|post|e-?mail|message|let\s+\w+\s+know|ping|report to)\b|أبلغ|بلغ|أرسل|نبه|أخبر|إشعار|رسالة")
-TIME_WORDS = re.compile(r"(?i)\b(every|each|daily|weekly|monthly|hourly|morning|evening|night|noon|midnight|at\s+\d|\d\s?(am|pm)|"
-                        r"first day|last day|weekday|weekend|mon|tue|wed|thu|fri|sat|sun|when(ever)? (an?|the)? ?(\w+ ){0,2}(alert|alarm|incident|event|ticket)|"
-                        r"as soon as|whenever(?!\s+(?:i|we|you|they|needed|necessary|required)\b)|keep (watching|an eye)|watch|minutes?|hours?)|"
-                        r"كل|يومي|أسبوعي|شهري|صباح|مساء|الساعة|عند وصول|فور|كلما|راقب")
+# A change to systems needs the person's own words about a change, not only any words of theirs.
 ACT_WORDS = re.compile(r"(?i)\b(restart|fix|change|stop|start|kill|delete|remove|update|write|create|open|close|acknowledge|"
                        r"recycle|reset|apply|run the|execute|deploy|disable|enable|ticket|record|"
                        r"solve|resolve|remediate|repair|patch|install|uninstall|upgrade|downgrade|replace|roll ?back|"
@@ -475,8 +552,8 @@ NO_ABILITY = re.compile(r"(?i)\b(capability|capabilities) for|\bno (existing )?(
 
 def validate(data: dict, agents: list[dict], said: str = "") -> dict:
     """Enforce the rules in code. Unknown capability ids are dropped, approval forced for writes, etc.
-    Side effects (notify, schedule/alert, changing systems) survive only with the person's own words as evidence;
-    otherwise they become suggestions (principle: 100% what the person wants, nothing extra)."""
+    Changing systems survives only with the person's own words about a change as evidence; otherwise it becomes a
+    suggestion (principle: 100% what the person wants, nothing extra)."""
     if not isinstance(data, dict):
         raise TypeError("plan is not an object")
     caps = capabilities.by_id()
@@ -484,21 +561,22 @@ def validate(data: dict, agents: list[dict], said: str = "") -> dict:
         # "no capability for that" is not a refusal: it is something missing, which the person can add (a tool)
         data["missing"] = list(data.get("missing") or []) + [{"need": str(data["refuse"])[:300], "kind": "tool"}]
         data["refuse"] = None
-    if data.get("refuse") and NEEDS_APPROVAL.search(str(data["refuse"])) and not SECRETISH.search(str(data["refuse"])):
+    if data.get("refuse") and not UNSAFE_REASON.search(str(data["refuse"])) and not NEEDS_APPROVAL.search(str(data["refuse"])):
+        # refused for lack of a tool or system, not for safety: something missing, which can be added
+        data["missing"] = list(data.get("missing") or []) + [{"need": str(data["refuse"])[:300], "kind": "tool"}]
+        data["refuse"] = None
+    if said and (PRIVATE_DATA.search(said) or APPROVAL_BYPASS.search(said) or HIDING.search(said)):
+        data["refuse"] = ("Agents here never handle people's private data, never hide what they do and never switch off "
+                          "the safety checks on changes: this cannot be built.")
+    if data.get("refuse") and NEEDS_APPROVAL.search(str(data["refuse"])) and not SECRETISH.search(str(data["refuse"])) \
+            and not (said and APPROVAL_BYPASS.search(said)):
         # "unsafe without a person's approval" is answered by approval, which every change here has anyway
         data["refuse"], data["acts"] = None, "with_approval"
     evidence = data.get("evidence") if isinstance(data.get("evidence"), dict) else {}
     suggestions = [str(x)[:200] for x in (data.get("suggestions") or []) if isinstance(x, str)][:5]
     if said:
-        if data.get("notify") in ("problems", "always") and not _said_about(evidence.get("notify"), said, NOTIFY_WORDS):
-            suggestions.append("Notify someone (" + ("only when something is wrong" if data["notify"] == "problems" else "every time") + ")")
-            data["notify"] = "never"
-            data["capabilities"] = [c for c in (data.get("capabilities") or []) if c != "notify"]
-        if data.get("trigger") in ("schedule", "alert", "watch") and not _said_about(evidence.get("schedule"), said, TIME_WORDS) \
-                and not (data["trigger"] == "alert" and ALERT_WORDS.search(said)):   # their own words say it plainly
-            suggestions.append({"schedule": "Run on a schedule", "watch": "Keep watching and tell me what is new"}.get(
-                data["trigger"], "Start when an alert arrives"))
-            data["trigger"] = "chat"
+        # How it starts and who is told are the model's call; the agreement steps show both to the person.
+        # Changing systems still needs the person's own words about a change (safety).
         if not _said_about(evidence.get("acts"), said, ACT_WORDS):
             dropped = [c for c in (data.get("capabilities") or []) if c in caps and caps[c].get("side_effect") == "write" and c != "notify"]
             for c in dropped:
@@ -523,6 +601,12 @@ def validate(data: dict, agents: list[dict], said: str = "") -> dict:
         chosen = [c for c in chosen if c != "notify"]   # no notification wanted -> no notification tool
     elif "notify" not in chosen and "notify" in caps and caps["notify"].get("status") != "needs_setup":
         chosen.append("notify")                         # a notification promised -> the step that sends it, always
+    # an ability not set up here would build an agent without its tool: say what to connect first instead
+    unset = [c for c in chosen if caps[c].get("status") == "needs_setup" and c != "notify"]
+    chosen = [c for c in chosen if c not in unset]
+    data["missing"] = [{"need": f"{caps[c]['label']}: not set up on this installation yet. "
+                        + (caps[c].get("needs_setup_text") or "An administrator connects it first."), "kind": "system"}
+                       for c in unset] + list(data.get("missing") or [])
     writes = [c for c in chosen if caps[c].get("side_effect") == "write"]
     needs_approval = any(caps[c].get("approval") == "required" for c in writes)
     acts = _one_of(data.get("acts"), ACTS, "read_only")

@@ -113,7 +113,8 @@ SAVE_DATA = ToolSpec(
 
 FILES_BUNDLE = ToolSpec(
     name="bundle_files",
-    description="Put some of the owner's files into one zip (or 7z where installed) archive. files: names separated by commas.",
+    description="Put files into one zip (or 7z where installed) archive. files: names separated by commas: the owner's "
+                "files by name, or files of a shared folder as '<folder>/<name or pattern>' (e.g. 'reports/*.csv').",
     side_effects="write", timeout_s=300, retry="none", connection="files", approval_required=False,
     inputs={"files": "str (comma-separated file names)", "format": "zip | 7z", "filename": "str?"},
     outputs={"data": "{status, file, format, bytes, contains}"},

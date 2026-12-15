@@ -19,7 +19,7 @@ FORMATS = {
     "sqlite": ("save_data", r"\bsqlite\b|قاعدة بيانات sqlite"), "csv": ("save_data", r"\bcsv\b"),
     "excel": ("save_data", r"\bexcel\b|\bxlsx\b|إكسل"), "json": ("save_data", r"\bjson\b"),
     "zip": ("bundle_files", r"\bzip\b|\barchive\b|أرشيف"), "7z": ("bundle_files", r"\b7z\b|\b7-zip\b"),
-    "word": ("document", r"\bword\b|\bdocx\b|وورد"),
+    "word": ("document", r"\bword\b|\bdocx\b|وورد"), "pdf": ("document", r"\bpdf\b|بي دي إف"),
 }
 COMMON_UPPER = {"SQL", "IIS", "API", "HTTP", "HTTPS", "JSON", "CSV", "PDF", "AD", "UTC", "AM", "PM", "Agent Studio", "ZIP", "OK", "STATUS",
                 "EXCEL", "WORD", "SQLITE", "RSS", "URL", "LLM", "AI"}
@@ -38,6 +38,13 @@ def clean(text: str) -> str:
     return re.sub(r"[ \t]+", " ", out).strip() or (text or "").strip()
 
 
+def _formats(low: str) -> list[str]:
+    found = {f for f, (_, rx) in FORMATS.items() if re.search(rx, low)}
+    if "7z" in found and not re.search(r"zip", low):   # "a 7z archive" is one archive, not a zip too
+        found.discard("zip")
+    return sorted(found)
+
+
 def facts(text: str, channels: list[str] | None = None) -> dict:
     hosts = {h for h in HOST.findall(text or "")} | {u for u in NAMED_UPPER.findall(text or "")}
     hosts = sorted(h for h in hosts if h.upper() not in COMMON_UPPER)
@@ -45,7 +52,7 @@ def facts(text: str, channels: list[str] | None = None) -> dict:
     return {
         "targets": hosts,
         "times": sorted(set(TIME.findall(text or ""))),
-        "formats": sorted(f for f, (_, rx) in FORMATS.items() if re.search(rx, low)),
+        "formats": _formats(low),
         "urls": sorted(set(URL.findall(text or ""))),
         "emails": sorted(set(EMAIL.findall(text or ""))),
         # a channel id as people write it: ops_chat = "ops_chat", "ops chat", "ops-chat", "opschat"
@@ -132,4 +139,5 @@ if __name__ == "__main__":
     assert schedule_from("tell me how SQL is doing when I ask") is None
     p, pr, fi = check({"instructions": "check health", "goals": []}, {"capabilities": ["iis_health"], "trigger": "chat"}, f)
     assert "save_data" in pr["capabilities"] and "bundle_files" in pr["capabilities"] and "WEB02" in p["instructions"]
+    assert facts("pack them into a 7z archive")["formats"] == ["7z"] and facts("a zip archive")["formats"] == ["zip"]
     print("intake ok")

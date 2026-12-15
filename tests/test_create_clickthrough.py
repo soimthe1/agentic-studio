@@ -119,6 +119,15 @@ def _journey(app, env, runs_before, made):
             page.reload()
             _radios(page).first.wait_for(timeout=60_000)
 
+            # 6a. Agree on every open step (the choice already planned), then confirm exactly this agent
+            for _ in range(20):
+                todo = page.locator(".agree-step.todo .nc-choices button.on")
+                if not todo.count():
+                    break
+                todo.first.click()
+                page.wait_for_timeout(2500)
+            assert app.get(f"{V1}/designs/{design_id}").json().get("confirmed"), "the agent was confirmed before building"
+
             # 6. Review -> Create -> first test run
             page.locator("button.nc-create").first.click()
             page.locator("dialog.review").get_by_role("button", name=re.compile("Create agent|Update")).click()

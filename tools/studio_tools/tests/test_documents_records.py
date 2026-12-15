@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -70,8 +71,8 @@ def test_xlsx_and_formula_injection(docs):
 
 
 def test_pdf_and_bad_inputs(docs):
-    with pytest.raises(NotAllowed, match="PDF"):
-        generate(docs, fmt="pdf", data={})
+    out = generate(docs, fmt="pdf", data={"title": "Incidents", "month": "May", "rows": [{"system": "IIS", "count": 3}]})
+    assert Path(out["path"]).read_bytes().startswith(b"%PDF")
     with pytest.raises(NotAllowed, match="too many rows"):
         generate(docs, fmt="xlsx", data={"rows": [{"a": i} for i in range(101)]})
 

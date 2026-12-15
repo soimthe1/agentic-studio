@@ -14,7 +14,7 @@ export type Plan = {
 export type Prefs = {
   name: string; trigger: Plan["trigger"]; cron: string | null; schedule_text: string | null; timezone: string;
   capabilities: string[]; acts: Plan["acts"]; notify: Plan["notify"]; channel: string | null;
-  detail: Plan["detail"]; brain: "fast" | "thorough"; effort?: "quick" | "normal" | "deep"; sub_agents: string[]; skills?: string[]; remember?: boolean;
+  detail: Plan["detail"]; brain: "fast" | "thorough"; effort?: "quick" | "normal" | "deep"; sub_agents: string[]; skills?: string[]; remember?: boolean; agreed?: string[];
 };
 export type Proof = { message: string; reply: string; session_id: string | null; verdict: "met" | "partly" | "not_met" | "unknown"; evidence: string; missing: string[]; fixes: string[];
   tools_used?: string[]; files?: string[]; approval?: { id: string; proposal: string } | null };
@@ -24,8 +24,11 @@ export type Design = {
   id: string; title: string; status: "draft" | "created"; agent_id: string | null;
   turns: { role: "user" | "assistant"; text: string }[]; plan: Plan | null; prefs: Prefs | null;
   left_out: { capability: string; label: string; reason: string }[]; watch?: Watch; agent_state?: "built" | "live" | "paused" | "retired" | null; error: string | null; proof: Proof | null; updated_at: string;
-  skills_applied?: string[];
+  skills_applied?: string[]; agreement?: Step[]; ready?: boolean; spec_hash?: string; spec_version?: number; confirmed?: boolean;
 };
+export type StepAction = { do: "confirm" | "agree" | "say" | "answer" | "find" | "write" | "connect" | "skip" | "drop" | "open" | "pick" | "noskills";
+  label: string; value?: string | Partial<Prefs>; question?: string };
+export type Step = { id: string; kind: string; status: "done" | "todo" | "blocked" | "info"; how?: string; title: string; detail: string; actions: StepAction[] };
 export type Capability = { id: string; label: string; description: string; examples?: string[]; side_effect: string; approval?: string; status: "ready" | "needs_setup"; test_system: boolean };
 export type App = { id: string; name: string; purpose: string; already_does: string[] };
 export type Catalog = { capabilities: Capability[]; apps: App[]; channels: { id: string; type: string; needs_approval: boolean }[]; agents: { id: string; name: string; description: string }[] };
@@ -67,6 +70,7 @@ export const designApi = {
   editTurn: (id: string, index: number, text: string) => call<Design>("POST", `/designs/${id}/turns/${index}`, { text }),
   answer: (id: string, answers: Record<string, string>) => call<Design>("POST", `/designs/${id}/answers`, { answers }),
   prefs: (id: string, prefs: Partial<Prefs>) => call<Design>("PATCH", `/designs/${id}/prefs`, { prefs }),
+  confirm: (id: string, specHash: string) => call<Design>("POST", `/designs/${id}/confirm`, { spec_hash: specHash }),
   preview: (id: string) => call<Summary>("GET", `/designs/${id}/preview`),
   create: (id: string, allowDuplicate = false) =>
     call<{ design: Design; agent: { id: string; name: string } }>("POST", `/designs/${id}/create${allowDuplicate ? "?allow_duplicate=true" : ""}`),

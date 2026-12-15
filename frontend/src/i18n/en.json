@@ -372,7 +372,7 @@
     "discoverNoneTitle": "No known systems yet",
     "discoverNoneText": "An administrator adds system addresses to app.discover in config.yaml.",
     "alreadyConnected": "Connected as {{id}}",
-    "makeTool": "Make a tool",
+    "makeTool": "Connect it",
     "noContract": "Publishes no contract",
     "ideas": "Agent ideas",
     "ideasLead": "Agents that could use {{name}}. Pick one to start; you can change every word before anything is built.",
@@ -903,5 +903,43 @@
     "copy": "Copy the address",
     "example": "Example",
     "keepSecret": "The key in the address is the permission: share it only with the system that sends the alerts."
+  },
+  "agree": {
+    "title": "Agree on your agent",
+    "lead": "{{done}} of {{all}} settled. Click to settle the rest; Build opens when all are settled.",
+    "allDone": "Everything is agreed. Build it when you are ready.",
+    "notYet": "Settle the open steps above first.",
+    "how": {
+      "inferred": "understood from your words",
+      "discovered": "found here",
+      "defaulted": "default"
+    },
+    "assumed": "Assumed for you ({{n}}) - open to change any"
+  },
+  "recheck": {
+    "now": "Check all now",
+    "checking": "Checking...",
+    "hint": "The operations agents use are checked every {{h}} h (read-only), so a changed system is noticed before its agents fail.",
+    "changed": "{{n}} approved operation(s) are gone: {{list}}.",
+    "agents": "Agents using it: {{list}}.",
+    "no_answer": "Did not answer the last check (it counts as a problem after 3 in a row).",
+    "unreachable": "Has not answered 3 checks in a row.",
+    "last": "Last checked {{when}}"
+  },
+  "drawer": {
+    "open": "Get this tool…",
+    "title": "Get the tool this agent needs",
+    "close": "Close",
+    "recommended": "Try first",
+    "findTitle": "Use one of my systems",
+    "findText": "Looks in the systems already connected (and reads them again if needed). Nothing new is installed.",
+    "connectTitle": "Connect a new system",
+    "connectText": "Give the address of an internal system; Agent Studio reads what it offers and an administrator approves it.",
+    "connectGo": "Connect a system",
+    "writeTitle": "Let AI write a tool",
+    "writeText": "For a job no system does (read a file, check a site). The tool is tested here, then an administrator reads and approves its code.",
+    "skip": "Continue without it",
+    "back": "Back",
+    "connectedFor": "A system is now connected for: {{need}}. Use it for this agent."
   }
 }

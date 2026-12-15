@@ -12,7 +12,7 @@ import mimetypes
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 
-from agent_studio import accounts, activity, alerts, api, auth, brand, codetools, designs, mcp, health, lifecycle, quality, settings, setup, sharing, skills, tools
+from agent_studio import accounts, activity, alerts, api, auth, brand, codetools, designs, mcp, health, lifecycle, quality, recheck, settings, setup, sharing, skills, tools
 
 # Windows hosts can map .js to text/plain in the registry; browsers then refuse the web app's modules.
 for _type, _ext in (("text/javascript", ".js"), ("text/javascript", ".mjs"), ("text/css", ".css"),
@@ -29,6 +29,7 @@ app.include_router(accounts.router)
 app.include_router(setup.router)
 app.include_router(designs.router)
 app.include_router(codetools.router)   # before tools: its /tools/code/... paths are more specific
+app.include_router(recheck.router)     # before tools: /tools/recheck
 app.include_router(tools.router)
 app.include_router(skills.router)
 app.include_router(activity.router)
@@ -59,6 +60,7 @@ async def _watch_failures():
     from agent_studio.watch import failures
 
     asyncio.get_event_loop().create_task(failures.loop())   # app.failure_check_minutes; 0 = off
+    asyncio.get_event_loop().create_task(recheck.loop())    # app.recheck_hours; 0 = off
 
 
 @app.get("/health", include_in_schema=False)

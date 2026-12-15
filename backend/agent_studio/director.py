@@ -36,7 +36,8 @@ BASE = ("You are an AI agent working for our organization. Use only the tools yo
         "is saved, say so plainly: the saved sign-in for that system needs updating on the Tools page. In lists and "
         "files, give each item once (merge repeated entries for the same thing), and never leave an item out because "
         "it has no name: show it by its id or address instead.")
-DETAIL = {"short": "Answer briefly: the outcome first, then at most three key points.",
+DETAIL = {"short": "Answer briefly: the outcome first, then at most three key points. If the person asks for only one "
+                   "thing (just a name, only a number, yes or no), answer with exactly that and nothing else.",
           "detailed": "Answer in full: outcome, findings per system, and recommended next steps.",
           "report": "Write a structured report with a summary, findings per system, and recommended actions.",
           "table": "Answer with one table (Markdown), one row per item with the same columns for every row, then one "
@@ -44,14 +45,16 @@ DETAIL = {"short": "Answer briefly: the outcome first, then at most three key po
           "data": 'Answer with ONE JSON object and no other text (except a final STATUS line if you are told to end with '
                   'one): {"status": "ok" or "problem", "summary": "one line", "items": [one object per item, every '
                   'object with the same fields]}. Other systems read this answer, so keep exactly this shape.'}
-EFFORT = {"quick": 2, "normal": 4, "deep": 8}   # tool calls allowed in one run (limits per run)
+EFFORT = {"quick": 2, "normal": 6, "deep": 12}   # tool calls allowed in one run (sized for a 64k-context model)
 STATUS_PROBLEM = "STATUS: PROBLEM"
 ACTION_MARK = "ACTION FOR APPROVAL"   # an answer proposing a change ends with it; only those wait for a person
 PROBLEM = ("What counts as a problem: any state other than healthy/ok/running (degraded, warning, critical, down, "
            "failed, not synchronizing), any open incident, unacknowledged alert or open finding of warning or worse. "
            "Check every item the tools return before you decide; never call something healthy that a tool reported "
            "otherwise.")
-NOTIFY = {"problems": PROBLEM + f" End your answer with one final line: '{STATUS_PROBLEM}' if you found any problem, otherwise 'STATUS: OK'. "
+NOTIFY = {"problems": PROBLEM + " If the person named their own condition for being told (e.g. 'only if a pool is stopped', "
+                      "'blocked longer than 5 minutes'), that condition alone decides. "
+                      f"End your answer with one final line: '{STATUS_PROBLEM}' if you found any problem, otherwise 'STATUS: OK'. "
                       "People are notified automatically from that line; you do not send notifications yourself and never say "
                       "that you cannot.",
           "always": "Your answer is sent to people automatically when you finish; make it a clear, self-contained update. "
@@ -59,6 +62,11 @@ NOTIFY = {"problems": PROBLEM + f" End your answer with one final line: '{STATUS
           "never": ""}
 ROUTER = "ConditionalRouter"
 PROVIDERS = {"ollama": "Ollama", "openai": "vLLM"}
+
+
+def org_timezone() -> str:
+    """The organisation's time zone (config app.timezone, IANA name): schedules run in it unless an agent says otherwise."""
+    return str(settings.load()["app"].get("timezone") or "UTC")
 
 
 class DirectorError(ValueError):
@@ -119,13 +127,21 @@ def instructions(plan: dict, prefs: dict, tool_names: list[str], briefs: list[st
                      f"it with one final line: '{ACTION_MARK}'. Propose a change only when the message you are answering asks "
                      "for one (e.g. 'solve it', 'fix X') or your goal says to make it without asking (e.g. 'restart it "
                      "if it is down'). When it only reports, including a report with suggested actions for the person "
-                     "to choose from later, do not write that line: it goes straight to the person.")
+                     "to choose from later, do not write that line: it goes straight to the person. You have no tool for the "
+                     "change itself on purpose: once a person approves, the next step carries it out with the action tool. "
+                     "So never answer that you cannot do it or lack a tool: a direct order ('recycle X now', 'restart Y') "
+                     "is asking for a change - check what you can, then propose it.")
+    if prefs.get("rules"):
+        parts.append("Rules the person agreed for this agent:\n- " + "\n- ".join(prefs["rules"]))
     if prefs.get("corrections"):
         parts.append("People who use you corrected earlier answers. Always follow these corrections:\n- "
                      + "\n- ".join(prefs["corrections"]))
-    if prefs.get("skills"):
+    from agent_studio import patterns   # the agreed know-how: the pattern's proven skill, or the card written for it
+    card = patterns.card_for(plan, prefs) if prefs.get("new_skill") else None
+    new_card = [card] if card else []
+    if prefs.get("skills") or new_card:
         from agent_studio import skills   # skills are stored know-how; their text becomes part of the instructions
-        parts.append(skills.text_for(prefs["skills"]))
+        parts.append(skills.text_for(prefs.get("skills") or [], new_card))
     if tool_names:
         parts.append("Your tools: " + ", ".join(tool_names) + ".")
         parts.append(work_loop(plan))
@@ -230,6 +246,9 @@ def build(plan: dict, prefs: dict, my_agents: dict[str, str] | None = None, know
 
     model = model_for(prefs["brain"])
     system = instructions(plan, prefs, names, read_briefs + write_briefs)
+    if write_tools and not read_tools:   # nothing to check first: the request itself is the evidence
+        system += ("\n\nYou have no tool to check the current state first, on purpose. When the message asks for a change, "
+                   f"propose exactly that change from the message (target, action, why) and end with '{ACTION_MARK}'.")
     # Rule: agents think through ONE explicit model step carrying the model AND its server address, so every run
     # mode (including resuming an approved run, where the engine drops per-user settings) reaches the configured
     # server.
@@ -245,13 +264,13 @@ def build(plan: dict, prefs: dict, my_agents: dict[str, str] | None = None, know
             cron = prefs.get("cron") or plan.get("cron")
             if not cron:
                 raise DirectorError("A scheduled agent needs a schedule.")
-            trig = step("trigger", SCHEDULE, {"cron_expression": cron, "timezone": prefs.get("timezone") or "Asia/Dubai"}, x=-1100, y=0)
+            trig = step("trigger", SCHEDULE, {"cron_expression": cron, "timezone": prefs.get("timezone") or org_timezone()}, x=-1100, y=0)
             pattern = f"Scheduled run: it is time to run now (the schedule decided that; do not check the date). Task: {task}"
         elif prefs["trigger"] == "watch":
             # keeps an eye on a system: looks again every few minutes, all looks share one conversation (the
             # engine's share_session), so the agent sees what it found last time and reports only what changed
             cron = prefs.get("cron") or plan.get("cron") or WATCH_CRON
-            trig = step("trigger", SCHEDULE, {"cron_expression": cron, "timezone": prefs.get("timezone") or "Asia/Dubai",
+            trig = step("trigger", SCHEDULE, {"cron_expression": cron, "timezone": prefs.get("timezone") or org_timezone(),
                                               "share_session": True}, x=-1100, y=0)
             pattern = WATCH_ROUND + f" Task: {task}"
         else:
@@ -272,6 +291,8 @@ def build(plan: dict, prefs: dict, my_agents: dict[str, str] | None = None, know
     if (prefs.get("effort") or "normal") == "normal":   # the default: size it to the work - about 2 calls per real ability
         work = [c for c in prefs.get("capabilities") or [] if c not in ("date", "calculate", "notify")]   # plus a spare look
         uses = max(uses, min(EFFORT["deep"], 2 * len(work) + 2))   # (results are capped at ~3k tokens)
+        if set(work) & {"web_read", "save_data", "bundle_files", "document"}:
+            uses = EFFORT["deep"]   # reading pages and writing files take several calls each
     agent_params["max_iterations"] = uses + 4   # told {uses}; the hard stop leaves room to still write its answer (not more: context fills up)
     agent_params["system_prompt"] = system + (f"\n\nYou may use your tools at most {uses} times in this run: start with "
                                               "summaries, ask only for what you need, never fetch the same thing "
@@ -405,7 +426,7 @@ def first_test(plan: dict, prefs: dict, said: str = "") -> str:
 def default_prefs(plan: dict) -> dict:
     """The preferences card, preselected from the plan (the person can change any of it)."""
     return {"name": plan.get("name") or "New agent", "trigger": plan.get("trigger", "chat"), "cron": plan.get("cron"),
-            "schedule_text": plan.get("schedule_text"), "timezone": "Asia/Dubai",
+            "schedule_text": plan.get("schedule_text"), "timezone": org_timezone(),
             "capabilities": list(plan.get("capabilities") or []), "acts": plan.get("acts", "read_only"),
-            "notify": plan.get("notify", "never"), "channel": None, "detail": plan.get("detail", "short"),
+            "notify": plan.get("notify", "never"), "channel": plan.get("channel"), "detail": plan.get("detail", "short"),
             "brain": "fast", "effort": "normal", "sub_agents": list(plan.get("sub_agents") or [])}

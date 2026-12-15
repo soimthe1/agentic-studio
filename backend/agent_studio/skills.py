@@ -86,22 +86,45 @@ def approved() -> dict[str, dict]:
     return out
 
 
-def text_for(skill_ids: list[str]) -> str:
-    """The instruction block an agent gets for its skills."""
+def card_block(s: dict) -> str:
+    """One skill card as the instruction block an agent follows."""
+    lines = [f"Skill '{s['name']}'" + (f" (use when {s['when_to_use'].rstrip('.')})" if s.get("when_to_use") else "") + ":"]
+    lines += [f"{i}. {step}" for i, step in enumerate(s["steps"], 1)]
+    if s.get("output_format"):
+        lines.append("Answer format: " + s["output_format"])
+    if s.get("example"):
+        lines.append("Example of a good answer: " + s["example"])
+    return "\n".join(lines)
+
+
+def text_for(skill_ids: list[str], extra: list[dict] | None = None) -> str:
+    """The instruction block an agent gets for its skills (approved ones, plus a new card agreed for this agent)."""
     have = approved()
-    blocks = []
-    for sid in skill_ids:
-        s = (have.get(sid) or {}).get("spec")
-        if not s:
-            continue
-        lines = [f"Skill '{s['name']}'" + (f" (use when {s['when_to_use'].rstrip('.')})" if s.get("when_to_use") else "") + ":"]
-        lines += [f"{i}. {step}" for i, step in enumerate(s["steps"], 1)]
-        if s.get("output_format"):
-            lines.append("Answer format: " + s["output_format"])
-        if s.get("example"):
-            lines.append("Example of a good answer: " + s["example"])
-        blocks.append("\n".join(lines))
+    blocks = [card_block(have[sid]["spec"]) for sid in skill_ids if (have.get(sid) or {}).get("spec")]
+    blocks += [card_block(c) for c in extra or [] if c.get("steps")]
     return ("Follow these skills:\n\n" + "\n\n".join(blocks)) if blocks else ""
+
+
+def draft_for_agent(said: str, plan: dict) -> dict | None:
+    """No approved skill fits: write one for this agent from the person's words and the agreed plan (steps, answer
+    shape, tools that exist). Used by this agent at once; offered to an administrator to become reusable."""
+    goals = plan.get("goals") or []
+    text = said.strip() + ("\nWhat the agent does:\n- " + "\n- ".join(goals) if goals else "")
+    try:
+        card = draft_card(text[:4000])
+    except HTTPException:
+        return None   # the model is busy: the agent works without a new skill; the person can add one later
+    return card if card.get("steps") else None
+
+
+def submit(owner: str, who: str, card: dict) -> str | None:
+    """A skill card agreed while building an agent becomes a skill request (an administrator approves it for reuse)."""
+    sid = _slug(card["name"])
+    if any(r["skill_id"] == sid and r["status"] != "rejected" for r in store.list_skills()):
+        return None
+    tools = _tool_ids()
+    store.create_skill(owner, sid, {**card, "tools": [t for t in card.get("tools") or [] if t in tools], "requested_by": who})
+    return sid
 
 
 def names(skill_ids: list[str]) -> list[str]:

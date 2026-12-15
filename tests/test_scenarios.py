@@ -203,11 +203,11 @@ def test_same_agent_twice_is_noticed(app, made, mock):  # noqa: F811
     """Many people, many agents: building the same agent again is pointed out (the person may still go ahead)."""
     text = "Every morning at 6 give me the open SQL findings."
     first = design(app, made, text)
-    c = app.post(f"{V1}/designs/{first['id']}/create?allow_duplicate=true", timeout=300)
+    c = app.post(f"{V1}/designs/{first['id']}/create?allow_duplicate=true&skip_agreement=true", timeout=300)
     assert c.status_code == 200, c.text
     made[-1] = (first["id"], c.json()["agent"]["id"])
     again = design(app, made, text)
-    r = app.post(f"{V1}/designs/{again['id']}/create", timeout=300)
+    r = app.post(f"{V1}/designs/{again['id']}/create?skip_agreement=true", timeout=300)
     assert r.status_code == 409 and "duplicate" in r.text, r.text
 
 

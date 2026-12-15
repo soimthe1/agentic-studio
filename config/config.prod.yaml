@@ -1,6 +1,8 @@
 # Agent Studio (agent-studio) - production values. Same keys as config.yaml, merged over it when APP_ENV=prod.
 
 app:
+  recheck_hours: 24                        # re-read every connected system this often (read-only) to spot new or removed operations; 0 = off
+  timezone: UTC                           # organisation time zone (IANA, e.g. Europe/Berlin): schedules run in it
   public_url: https://__SET_ME__
   port: 8095
   frontend_dir: /app/web

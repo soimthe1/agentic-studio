@@ -28,7 +28,7 @@ def test_answer_formats_and_effort_reach_the_agent():
     assert '"items"' in agent["params"]["system_prompt"] and "at most 8 times" in agent["params"]["system_prompt"]
     assert agent["params"]["max_iterations"] == 12   # told 8, room to still answer
     assert "one table" in _prompt(director.build(PLAN, _prefs(detail="table")))
-    assert "at most 4 times" in _prompt(director.build(PLAN, _prefs()))          # default: normal
+    assert "at most 6 times" in _prompt(director.build(PLAN, _prefs()))          # default: normal
 
 
 def test_handoff_rule_comes_with_helper_agents():
@@ -97,9 +97,11 @@ def test_whenever_i_need_is_chat_not_watch():
 
 def test_default_effort_grows_with_the_work():
     agent = lambda p: next(s for s in director.build(PLAN, p)["definition"]["steps"] if s["id"] == "agent")  # noqa: E731
-    assert agent(_prefs())["params"]["max_iterations"] == 8                      # one ability: the normal 4 (+4 to answer)
+    assert agent(_prefs())["params"]["max_iterations"] == 10                     # one ability: the normal 6 (+4 to answer)
     many = _prefs(capabilities=["iis_health", "web_read", "save_data", "bundle_files", "date"])
     assert agent(many)["params"]["max_iterations"] == 12                         # four abilities: 8 calls (+4)
     assert agent({**many, "effort": "quick"})["params"]["max_iterations"] == 6   # a person's choice wins
-    two = _prefs(capabilities=["iis_health", "web_read"], effort="normal")
+    two = _prefs(capabilities=["iis_health", "sql_health"], effort="normal")
     assert agent(two)["params"]["max_iterations"] == 10                          # two abilities: 6 calls (+4), also when "normal"
+    web = _prefs(capabilities=["web_read"], effort="normal")
+    assert agent(web)["params"]["max_iterations"] == 12                          # pages and files take several calls each

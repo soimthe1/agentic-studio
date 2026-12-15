@@ -15,9 +15,10 @@ Ollama, vLLM or any OpenAI-compatible model.
 ![Engine](https://img.shields.io/badge/engine-Langflow%201.13-0f766e)
 ![Air-gapped](https://img.shields.io/badge/air--gapped-ready-22c55e)
 ![Languages](https://img.shields.io/badge/UI-English%20%7C%20Arabic-22c55e)
-![Tests](https://img.shields.io/badge/end--to--end%20tests-113%20passing-22c55e)
+![Unseen requests](https://img.shields.io/badge/unseen%20requests-95%25%20planned-22c55e)
+![Unapproved changes](https://img.shields.io/badge/unapproved%20changes-0-22c55e)
 
-[Why](#why-it-exists) · [What sets it apart](#what-sets-it-apart) · [Tools on the fly](#tools-built-on-the-fly) · [Skills](#skills-your-organisations-know-how) ·
+[Why](#why-it-exists) · [What sets it apart](#what-sets-it-apart) · [Agrees first](#it-agrees-with-you-before-it-builds) · [Measured](#measured-not-promised) · [Tools on the fly](#tools-built-on-the-fly) · [Skills](#skills-your-organisations-know-how) ·
 [Self-healing](#runs-by-itself-and-heals-itself) · [Safety](#safety-built-in) · [Tour](#a-tour-from-words-to-a-working-agent) ·
 [Quick start](#quick-start) · [Reference](docs/REFERENCE.md)
 
@@ -47,7 +48,7 @@ needs to let *non-technical people* create agents safely, and to keep those agen
 
 | | Typical agent builder, out of the box | Agentic Studio |
 |---|---|---|
-| **Creating an agent** | Drag nodes, write prompts, pick models and tools yourself | Describe it in English or Arabic; the studio plans, builds from approved parts, and proves it works before it can go live |
+| **Creating an agent** | Drag nodes, write prompts, pick models and tools yourself | Describe it in English or Arabic; the studio asks until you agree on every decision, builds from approved parts, and proves it works before it can go live |
 | **Missing integration** | Find a community node, or write the code yourself | **Sweeps your known systems** for their API descriptions and connects the operations your goal needs, or **writes the Python tool itself**, with a plain-words risk report and an administrator's approval |
 | **Your way of working** | Paste guidance into each agent's prompt | **Skills**: know-how written once from plain words, approved and versioned, matched and applied to every fitting agent automatically |
 | **Is the agent right?** | You test it by hand | Every build is **judged against the goal you stated**; facts beat the model (an agent that used no tool, or promised a file that never appeared, fails) |
@@ -56,6 +57,32 @@ needs to let *non-technical people* create agents safely, and to keep those agen
 | **Changing real systems** | Optional confirmation nodes, if you add them | Changes always need a person's approval **on every call**, enforced by the definition, never by the model; secrets and IDs masked in every answer |
 | **Where it runs** | Cloud-first, or self-hosted with internet | **Air-gapped by design**: offline bundle with checksums, no telemetry, own model servers, offline Python library kit for AI-written tools |
 | **Who may do what** | Workspace roles | Directory or local accounts; user / builder / administrator; tools and know-how approved by administrators; full activity log |
+
+## It agrees with you before it builds
+
+A sentence is never the whole story. Instead of guessing, the studio turns your request into a short list of
+**agreement steps**, each settled with a click: the goal, the open questions, the tools (use, find, write, connect or
+skip a missing one), sign-ins, internet access, skills, when it starts, what it delivers, and whether it may change
+anything. Every step shows how its value was reached: *you said it*, *understood from your words*, *found in this
+installation*, or *a safe default*.
+
+The agent is built only when nothing is left open. The last step confirms the exact contract (plan + choices, with a
+fingerprint); change anything afterwards and the confirmation lapses. No surprise abilities, no silent assumptions.
+
+## Measured, not promised
+
+Every change to the designer is scored on **60 requests it has never seen**, written blind in plain words across six
+kinds of work (ask, report, export, watch, alert, act), run end to end against test systems:
+
+| | Result |
+|---|---|
+| Requests turned into a correct plan | **57 / 60 (95%)** |
+| Built agents whose first run met the goal | **41 / 49 (84%)** |
+| Changes made without a person's approval | **0**, in every round |
+
+Rules that did not earn their keep were measured out and deleted: switching off one family of wording rules raised
+correct plans from 50 to 57 of 60, so it was removed. Numbers are from an instruction-following model of the
+Qwen3.8 27B class; smaller models plan worse.
 
 ## How it works
 
@@ -162,8 +189,9 @@ from a sample policy document. Recreate it in minutes with [`examples/policy-qa`
    answer from its text, quoting the rule you used."*
 2. **The designer plans; code checks the plan.** The model can never add a tool, system or permission that is not in
    the registry. Watchkeepers look for duplicates, missing sign-ins and offline systems first.
-3. **One card of choices**: read-only or with approval, when to notify, answer style (short, report, table, JSON),
-   effort per run. A missing ability offers **Find it for me** or **Write a tool**.
+3. **Agreement steps, settled with clicks**: read-only or with approval, when to notify, answer style (short, report,
+   table, JSON), effort per run. A missing ability offers **Find it for me** or **Write a tool**. Nothing is built
+   until every step is agreed.
 4. **Built from approved parts, proved before publishing.** The agent runs once and is judged against your goal;
    publishing needs a passing proof.
 5. **Live.** Publish, share, ask it. Every run is visible step by step.
@@ -188,8 +216,8 @@ from a sample policy document. Recreate it in minutes with [`examples/policy-qa`
   a pre-push hook prove no private detail ships.
 - **Supply chain and air gap.** Hash-pinned lock file, checksum-verified engine source, offline image bundle with a
   manifest.
-- **Tested end to end.** 113 tests drive the real stack (API, engine, models, browser click-throughs) plus 134 for the
-  tool bundle. Every decision and its alternatives: [`UNDER_THE_HOOD.md`](UNDER_THE_HOOD.md).
+- **Tested end to end.** About 160 tests drive the real stack (API, engine, models, browser click-throughs), a
+  scenario bench and a blind pattern suite, plus the tool bundle's own suite. Every decision and its alternatives: [`UNDER_THE_HOOD.md`](UNDER_THE_HOOD.md).
 
 ```mermaid
 flowchart LR
@@ -204,7 +232,8 @@ flowchart LR
 ## Quick start
 
 Any computer with [Docker](https://docs.docker.com/get-docker/) (Windows, macOS or Linux) and a model server it can
-reach: [Ollama](https://ollama.com), vLLM, LM Studio, or any OpenAI-compatible API.
+reach: [Ollama](https://ollama.com), vLLM, LM Studio, or any OpenAI-compatible API. For dependable results use an
+instruction-following model of at least the Qwen3.8 27B class with a 64k context; smaller models work but plan worse.
 
 ```bash
 git clone https://github.com/soimthe1/agentic-studio.git && cd agentic-studio

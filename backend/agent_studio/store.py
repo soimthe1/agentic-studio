@@ -11,6 +11,7 @@ import re
 
 import json
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -42,9 +43,15 @@ _local = threading.local()   # one open connection per worker thread, reused (op
 def connect():
     """The thread's open connection (reconnects when it broke); tables are created on first use."""
     conn = getattr(_local, "conn", None)
+    if conn is not None and not conn.closed and time.monotonic() - getattr(_local, "used", 0) > 30:
+        try:   # idle a while: the server may have restarted since (its first query would fail) - check it first
+            conn.execute("SELECT 1")
+        except psycopg.Error:
+            conn.close()
     if conn is None or conn.closed or conn.broken:
         conn = _open()
         _local.conn = conn
+    _local.used = time.monotonic()
     try:
         yield conn
     except psycopg.OperationalError:

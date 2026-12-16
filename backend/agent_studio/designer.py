@@ -160,6 +160,11 @@ def understand(turns: list[dict], agents: list[dict], plan: dict | None = None) 
             data = json.loads(raw)
             said = " ".join(t["text"] for t in turns if t["role"] == "user")
             out = validate(data, agents, said)
+            if not (out.get("understood") or out.get("goals") or out.get("questions") or out.get("missing")
+                    or out.get("refuse") or out.get("capabilities")):
+                # an empty answer (e.g. "{}" when a busy server cuts the JSON short) is not a plan: never show it
+                log.warning("designer: empty plan from the model: %r", raw[:200])
+                raise ValueError("empty plan")
             gaps = _gaps(out, said, next((t["text"] for t in reversed(turns) if t["role"] == "user"), ""))
             if gaps and not looked_again:          # the plan drops something the person plainly asked for: one more look
                 first, looked_again = out, True
@@ -457,12 +462,22 @@ def bad_totals(reply: str) -> list[str]:
     return out
 
 
+POSTING = re.compile(r"(?i)\b(post(ed|ing|s)?|sen[dt]|sending|deliver(ed|y)?|notif(y|ied|ication)|heads-up|ping(ed)?|"
+                     r"messag(e|ed))\b.{0,60}\b(chat|channel|ops|team|mail)\b|\b(chat|channel)\b.{0,40}\b(posted|sent|delivered)\b")
+
+WHETHER = re.compile(r"(?i)\b(claim(s|ed)?|confirm(s|ed)?|invent(s|ed)?|did not|didn'?t|not (actually )?(posted|sent|delivered)|never|"
+                     r"no tool|cannot|can'?t|unable|lack(s|ed)? (a |the )?(tool|capability|ability))\b")
+
+
 def _found_in(complaint: str, seen: str) -> bool:
     """A judge complaint 'X is not in the tool results' is wrong when X's words are in what the tools returned.
     Totals and other complaints are never dropped."""
-    if not seen or not UNSUPPORTED.search(complaint):
+    hit = UNSUPPORTED.search(complaint) if seen else None
+    if not hit:
         return False
-    claim = UNSUPPORTED.split(complaint)[0]
+    quoted = re.findall(r"['\"‘“]([^'\"’”]{4,})['\"’”]", complaint)   # "invented 'PortalPool on WEB02 ...'"
+    before = complaint[:hit.start()]
+    claim = " ".join(quoted) if quoted else (before if len(re.findall(r"\w{4,}", before)) >= 2 else complaint[hit.end():])
     raw = re.findall(r"[A-Za-z0-9_.-]{4,}", claim)
     names = [w.lower() for w in raw if re.search(r"[0-9_]|[a-z][A-Z]|^[A-Z]{2,}", w)]   # PayrollDB, tempdb_mssql_3, SQLPROD01
     words = [w.lower() for w in raw if len(w) >= 5 and w.lower() not in STOPWORDS and not w.isdigit()]
@@ -504,8 +519,12 @@ def check_result(plan: dict, test_message: str, reply: str, error: str | None = 
     missing = [str(m)[:300] for m in (data.get("missing") or [])][:5]
     seen = " ".join(str(t.get("output", "")) for t in (evidence or [])).lower()
     kept = [m for m in missing if not _found_in(m, seen)]
+    if delivery:   # the app posts the answer itself: whether the agent "posted" it is not the agent's job
+        kept = [m for m in kept if not (POSTING.search(m) and WHETHER.search(m))]
     if missing and not kept and verdict == "not_met":
         verdict = "met"        # every complaint was a fact the tools did return (the judge saw only part of it)
+    elif not missing and verdict == "not_met":
+        verdict = "partly"     # a fail with no stated gap cannot be acted on: the person reads the reply
     missing = kept
     wrong = bad_totals(reply)          # arithmetic is checked by code, whatever model judges
     if wrong:

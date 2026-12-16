@@ -65,6 +65,12 @@ def test_goal_check_does_not_call_returned_facts_invented():
     assert _found_in("High write latency on tempdb (not confirmed by tool_results)", seen)
     assert not _found_in("Database PayrollDB is offline (not in tool results)", seen)
     assert not _found_in("24 critical findings (should be 23)", seen)
+    # the claim after the marker word (quoted or not) is what gets checked
+    seen2 = "portalpool on web02 is recycling repeatedly. memory pressure in portalpool causes rapid recycles"
+    assert _found_in("Agent invented the specific IIS incident 'PortalPool on WEB02 is recycling repeatedly' with "
+                     "details like 'memory pressure'", seen2)
+    assert not _found_in("Agent invented the incident 'PayrollPool on WEB09 is down'", seen2)
+    assert _found_in("Invented: PortalPool recycling repeatedly with memory pressure", seen2)
 
 
 def test_one_system_message_first_for_strict_model_servers():
@@ -278,3 +284,42 @@ def test_continue_without_sticks_across_replans():
     reworded = "read the health CSV files rss_health.csv and scrapy_health.csv in the shared folder news-aggregator"
     assert designs._same_need(reworded, skipped[0])
     assert not designs._same_need("apply an approved replacement URL to the source list", skipped[0])
+
+
+def test_empty_model_answer_is_retried_never_shown(monkeypatch):
+    """A busy server can cut JSON mode short to "{}": that is not a plan. Retried; if it stays empty, an error."""
+    import json
+
+    import pytest
+
+    from agent_studio import designer
+
+    good = json.dumps(plan(evidence={"goal": "check SQL health"}))
+    calls = []
+    monkeypatch.setattr(designer.ai, "chat", lambda *a, **k: calls.append(1) or ("{}" if len(calls) == 1 else good))
+    monkeypatch.setattr(designer.ai, "configure", lambda *a, **k: None)
+    out = designer.understand([{"role": "user", "text": "Please check SQL health for me every time I ask in chat"}], [])
+    assert out["goals"] and out["understood"]
+
+    monkeypatch.setattr(designer.ai, "chat", lambda *a, **k: "{}")
+    with pytest.raises(designer.DesignerError):
+        designer.understand([{"role": "user", "text": "Please check SQL health for me every time I ask in chat"}], [])
+
+
+def test_judge_leaves_delivery_to_the_app(monkeypatch):
+    """The app posts the answer: complaints about whether the agent posted it are dropped; content complaints stay;
+    a fail with no stated gap becomes 'partly'."""
+    import json
+
+    from agent_studio import designer
+
+    monkeypatch.setattr(designer.ai, "configure", lambda *a, **k: None)
+    def judged(missing):
+        monkeypatch.setattr(designer.ai, "chat", lambda *a, **k: json.dumps({"verdict": "not_met", "evidence": "e", "missing": missing}))
+        return designer.check_result({"understood": "g"}, "q", "reply", None, [{"name": "t", "output": "x"}],
+                                     delivery="The app posts the agent's answer to 'ops_chat' after every run.")
+    assert judged(["No tool result confirms a heads-up was actually posted to ops chat"])["verdict"] == "met"
+    assert judged(["Agent invented the action of posting the summary to the ops chat"])["verdict"] == "met"
+    kept = judged(["The summary posted to ops chat lacks the IIS incidents"])
+    assert kept["verdict"] == "not_met" and kept["missing"]
+    assert judged([])["verdict"] == "partly"

@@ -117,12 +117,15 @@ class Engine:
         try:
             try:
                 r = await self._client.request(method, path, **kw)
-            except httpx.TransportError:
-                if method != "GET":
+            except httpx.TransportError as exc:
+                # A read is safe to repeat once (the engine closes idle keep-alive connections at ~5 s); anything else
+                # only when the connection was never made, so the engine never saw the request.
+                if method != "GET" and not isinstance(exc, httpx.ConnectError):
                     raise
-                # The engine closes idle keep-alive connections (~5 s); a read is safe to repeat once.
+                log.warning("engine %s %s: %r - trying once more", method, path, exc)
                 r = await self._client.request(method, path, **kw)
         except httpx.HTTPError as exc:
+            log.warning("engine %s %s unreachable: %r", method, path, exc)
             raise HTTPException(503, "The agent engine is not reachable") from exc
         if r.status_code == 401 or (r.status_code == 403 and path == "/api/v1/users/whoami"):
             raise HTTPException(401, "Not signed in")

@@ -15,7 +15,7 @@ Ollama, vLLM or any OpenAI-compatible model.
 ![Engine](https://img.shields.io/badge/engine-Langflow%201.13-0f766e)
 ![Air-gapped](https://img.shields.io/badge/air--gapped-ready-22c55e)
 ![Languages](https://img.shields.io/badge/UI-English%20%7C%20Arabic-22c55e)
-![Unseen requests](https://img.shields.io/badge/unseen%20requests-95%25%20planned-22c55e)
+![Unseen requests](https://img.shields.io/badge/unseen%20requests-97%25%20planned-22c55e)
 ![Unapproved changes](https://img.shields.io/badge/unapproved%20changes-0-22c55e)
 
 [Why](#why-it-exists) · [What sets it apart](#what-sets-it-apart) · [Agrees first](#it-agrees-with-you-before-it-builds) · [Measured](#measured-not-promised) · [Tools on the fly](#tools-built-on-the-fly) · [Skills](#skills-your-organisations-know-how) ·
@@ -76,8 +76,8 @@ kinds of work (ask, report, export, watch, alert, act), run end to end against t
 
 | | Result |
 |---|---|
-| Requests turned into a correct plan | **57 / 60 (95%)** |
-| Built agents whose first run met the goal | **41 / 49 (84%)** |
+| Requests turned into a correct plan | **58 / 60 (97%)** |
+| Built agents whose first run met the goal | **47 / 53 (89%)** |
 | Changes made without a person's approval | **0**, in every round |
 
 Rules that did not earn their keep were measured out and deleted: switching off one family of wording rules raised
